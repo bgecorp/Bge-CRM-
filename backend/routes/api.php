@@ -12,6 +12,7 @@ use App\Http\Controllers\SaleController;
 use App\Http\Controllers\SalesRepController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\StockCountController;
+use App\Http\Controllers\StoreApplicationController;
 use App\Http\Controllers\StoreController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WebOrderController;
@@ -66,6 +67,15 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/messenger-bot', [MessengerBotController::class, 'update']);
         Route::post('/messenger-bot/versions/{version}/restore', [MessengerBotController::class, 'restore']);
         Route::post('/messenger-bot/test', [MessengerBotController::class, 'test'])->middleware('throttle:20,1');
+        // Free-trial applications (Applications page).
+        Route::get('/applications', [StoreApplicationController::class, 'index']);
+        Route::post('/applications', [StoreApplicationController::class, 'store'])->middleware('throttle:30,1');
+        Route::get('/applications/{application}', [StoreApplicationController::class, 'show']);
+        Route::post('/applications/{application}/check', [StoreApplicationController::class, 'check'])->middleware('throttle:10,1');
+        Route::post('/applications/{application}/decide', [StoreApplicationController::class, 'decide']);
+        Route::delete('/applications/{application}', [StoreApplicationController::class, 'destroy']);
+        Route::get('/applications/{application}/files/{file}', [StoreApplicationController::class, 'file']);
+
         Route::post('/messenger-bot/photo-check', [MessengerBotController::class, 'photoCheck'])->middleware('throttle:10,1');
 
         Route::apiResource('sales-reps', SalesRepController::class)->except(['index', 'show']);

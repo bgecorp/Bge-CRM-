@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell, Bot, CalendarDays, ChartColumnBig, History, House, LogOut, Menu, Package, Search, Settings as SettingsIcon, ShoppingBag, TrendingUp,
+  Bell, Bot, CalendarDays, ClipboardCheck, ChartColumnBig, History, House, LogOut, Menu, Package, Search, Settings as SettingsIcon, ShoppingBag, TrendingUp,
   UserCog, UserRound, Users, X,
 } from 'lucide-react';
 import { api } from './api.js';
@@ -19,6 +19,7 @@ import Performance from './pages/Performance.jsx';
 import Products from './pages/Products.jsx';
 import LoginPage from './pages/login/LoginPage.jsx';
 import WebOrders from './pages/WebOrders.jsx';
+import Applications from './pages/Applications.jsx';
 import Accounts from './pages/Accounts.jsx';
 import LoginActivity from './pages/LoginActivity.jsx';
 import Legal from './pages/Legal.jsx';
@@ -27,6 +28,7 @@ import Legal from './pages/Legal.jsx';
 const NAV = [
   { to: '/', label: 'Dashboard', icon: House, end: true, admin: true },
   { to: '/web-orders', label: 'Web Orders', icon: ShoppingBag, admin: true, badge: 'webOrders' },
+  { to: '/applications', label: 'Applications', icon: ClipboardCheck, admin: true, badge: 'applications' },
   { to: '/stores', label: 'Customers', icon: Users, admin: true },
   { to: '/products', label: 'Products', icon: Package },
   { to: '/performance', label: 'Sales Performance', icon: ChartColumnBig, admin: true },
@@ -95,6 +97,7 @@ function Shell({ user, onSignedOut }) {
   const navigate = useNavigate();
   const [attention, setAttention] = useState(0);
   const [newWebOrders, setNewWebOrders] = useState(0);
+  const [newApplications, setNewApplications] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = () => setMenuOpen(false);
   const admin = isSuperAdmin(user);
@@ -108,9 +111,10 @@ function Shell({ user, onSignedOut }) {
       .catch(() => {});
     if (admin) {
       api.get('/web-orders?status=new').then((d) => setNewWebOrders(d.counts?.new || 0)).catch(() => {});
+      api.get('/applications?status=new').then((d) => setNewApplications(d.counts?.new || 0)).catch(() => {});
     }
   }, [location.pathname, admin]);
-  const badges = { followUps: attention, webOrders: newWebOrders };
+  const badges = { followUps: attention, webOrders: newWebOrders, applications: newApplications };
 
   async function signOut() {
     try {
@@ -172,6 +176,7 @@ function Shell({ user, onSignedOut }) {
             <Route path="/accounts" element={adminOnly(<Accounts />)} />
             <Route path="/login-activity" element={adminOnly(<LoginActivity />)} />
             <Route path="/web-orders" element={adminOnly(<WebOrders />)} />
+            <Route path="/applications" element={adminOnly(<Applications />)} />
             <Route path="*" element={<Navigate to={home} replace />} />
           </Routes>
         </main>

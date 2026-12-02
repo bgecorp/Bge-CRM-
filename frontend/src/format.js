@@ -2,7 +2,7 @@ export const CATEGORY_LABELS = {
   small_sari_sari: 'Small Sari-Sari',
   regular_sari_sari: 'Regular Sari-Sari',
   mini_grocery: 'Mini-Grocery',
-  regular_grocery: 'Regular Grocer',
+  regular_grocery: 'Regular Grocery',
 };
 
 export const STATUS_LABELS = {

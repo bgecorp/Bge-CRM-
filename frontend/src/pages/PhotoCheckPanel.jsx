@@ -6,7 +6,7 @@ import { Badge, Panel } from '../components.jsx';
 const MAX_SIDE = 1568;
 
 /** Shrinks a picture in the browser and returns it as a base64 JPEG. */
-async function prepare(file) {
+export async function prepare(file) {
   let bitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -125,12 +125,12 @@ export default function PhotoCheckPanel({ instructions, unsaved, maxPhotos }) {
         <button className="btn btn-primary" onClick={check} disabled={busy || photos.length === 0}>Check photos</button>
       </div>
 
-      {result && <Result r={result} />}
+      {result && <CheckResult r={result} />}
     </Panel>
   );
 }
 
-function Thumb({ file, onRemove }) {
+export function Thumb({ file, onRemove }) {
   return (
     <div className="bot-thumb">
       <img src={file.preview} alt={file.name} />
@@ -139,7 +139,7 @@ function Thumb({ file, onRemove }) {
   );
 }
 
-function Result({ r }) {
+export function CheckResult({ r }) {
   const [tone, label] = CONFIDENCE[r.confidence] || CONFIDENCE.low;
   const p = r.permit;
   return (
