@@ -1,0 +1,218 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BotInstructionVersion;
+use App\Models\User;
+use App\Services\MessengerBot\BotInstructions;
+use App\Services\MessengerBot\BotPrompt;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class MessengerBotTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function instructions(array $overrides = []): array
+    {
+        return array_merge(array_fill_keys(BotInstructions::keys(), ''), $overrides);
+    }
+
+    public function test_shows_the_first_draft_before_anything_is_saved(): void
+    {
+        $this->signIn();
+
+        $this->getJson('/api/messenger-bot')
+            ->assertOk()
+            ->assertJsonPath('is_draft', true)
+            ->assertJsonPath('versions', [])
+            ->assertJsonPath('instructions.offer', trim(config('messenger_bot.draft.offer')));
+    }
+
+    public function test_saving_adds_a_version_and_unchanged_saves_do_not(): void
+    {
+        $user = $this->signIn();
+        $body = $this->instructions(['tone' => 'Taglish', 'detailed' => str_repeat('Long rule. ', 2000)]);
+
+        $this->putJson('/api/messenger-bot', $body)
+            ->assertOk()
+            ->assertJsonPath('is_draft', false)
+            ->assertJsonPath('instructions.tone', 'Taglish')
+            ->assertJsonPath('versions.0.saved_by', $user->name);
+
+        $this->putJson('/api/messenger-bot', $body)->assertOk();
+        $this->assertSame(1, BotInstructionVersion::count());
+
+        $this->putJson('/api/messenger-bot', $this->instructions(['tone' => 'English']))->assertOk();
+        $this->assertSame(2, BotInstructionVersion::count());
+    }
+
+    public function test_restoring_an_old_version_makes_it_current_again(): void
+    {
+        $this->signIn();
+        $this->putJson('/api/messenger-bot', $this->instructions(['tone' => 'First']));
+        $first = BotInstructionVersion::first();
+        $this->putJson('/api/messenger-bot', $this->instructions(['tone' => 'Second']));
+
+        $this->postJson("/api/messenger-bot/versions/{$first->id}/restore")
+            ->assertOk()
+            ->assertJsonPath('instructions.tone', 'First')
+            ->assertJsonPath('versions.0.restored_from', $first->id);
+        $this->assertSame(3, BotInstructionVersion::count());
+    }
+
+    public function test_long_fields_have_limits(): void
+    {
+        $this->signIn();
+        $tooLong = str_repeat('a', config('messenger_bot.section_max_chars') + 1);
+        $this->putJson('/api/messenger-bot', $this->instructions(['tone' => $tooLong]))->assertStatus(422)->assertJsonValidationErrors('tone');
+
+        $detailedOk = str_repeat('a', config('messenger_bot.detailed_max_chars'));
+        $this->putJson('/api/messenger-bot', $this->instructions(['detailed' => $detailedOk]))->assertOk();
+    }
+
+    public function test_only_super_admins_can_see_or_change_it(): void
+    {
+        $this->signIn(User::REPRESENTATIVE);
+
+        $this->getJson('/api/messenger-bot')->assertStatus(403);
+        $this->putJson('/api/messenger-bot', $this->instructions())->assertStatus(403);
+        $this->postJson('/api/messenger-bot/test', [])->assertStatus(403);
+    }
+
+    public function test_test_chat_uses_the_instructions_on_screen(): void
+    {
+        $this->signIn();
+        $fake = new class
+        {
+            public array $calls = [];
+
+            public function send(string $system, array $tools, array $messages, array $options = []): array
+            {
+                $this->calls[] = compact('system', 'tools', 'messages', 'options');
+
+                return ['content' => [['type' => 'thinking', 'thinking' => ''], ['type' => 'text', 'text' => 'Opo, libre po!']], 'stop_reason' => 'end_turn'];
+            }
+        };
+        app()->instance('messenger_bot.client', $fake);
+
+        $this->postJson('/api/messenger-bot/test', [
+            'instructions' => $this->instructions(['offer' => '12 free packs', 'detailed' => 'Step one: greet.']),
+            'messages' => [['role' => 'user', 'text' => 'Libre ba?']],
+        ])->assertOk()->assertJsonPath('reply', 'Opo, libre po!');
+
+        $call = $fake->calls[0];
+        $this->assertStringContainsString('12 free packs', $call['system']);
+        $this->assertStringContainsString('Step one: greet.', $call['system']);
+        $this->assertSame([], $call['tools']);
+        $this->assertSame([['role' => 'user', 'content' => 'Libre ba?']], $call['messages']);
+        $this->assertSame(config('messenger_bot.model'), $call['options']['model']);
+        $this->assertSame(0, BotInstructionVersion::count(), 'testing does not save');
+    }
+
+    public function test_test_chat_must_end_with_a_customer_message(): void
+    {
+        $this->signIn();
+
+        $this->postJson('/api/messenger-bot/test', [
+            'instructions' => $this->instructions(),
+            'messages' => [['role' => 'user', 'text' => 'Hi'], ['role' => 'assistant', 'text' => 'Hello po']],
+        ])->assertStatus(422);
+    }
+
+    private function fakePhotoClient(string $answer): object
+    {
+        $fake = new class
+        {
+            public array $calls = [];
+
+            public string $answer = '';
+
+            public function send(string $system, array $tools, array $messages, array $options = []): array
+            {
+                $this->calls[] = compact('system', 'tools', 'messages', 'options');
+
+                return ['content' => [['type' => 'text', 'text' => $this->answer]], 'stop_reason' => 'end_turn'];
+            }
+        };
+        $fake->answer = $answer;
+        app()->instance('messenger_bot.client', $fake);
+
+        return $fake;
+    }
+
+    public function test_photo_check_sends_the_pictures_and_returns_a_clean_result(): void
+    {
+        $this->signIn();
+        $fake = $this->fakePhotoClient('Here you go: '.json_encode([
+            'store_type' => 'mini_grocery', 'confidence' => 'high', 'reason' => 'Walk-in, three aisles, one counter.',
+            'photo_concerns' => [], 'kit' => 'Large tarp', 'needs_review' => false, 'summary' => 'Looks like a mini-grocery.',
+            'permit' => ['readable' => true, 'document_type' => 'Mayor\'s permit', 'business_name' => 'Almira Store', 'owner_name' => null,
+                'address' => 'Kauswagan, CDO', 'valid_until_or_year' => '2025', 'expired' => true, 'issued_by' => 'City of CDO', 'concerns' => []],
+        ]));
+        $img = ['media_type' => 'image/jpeg', 'data' => base64_encode('fake-image')];
+
+        $this->postJson('/api/messenger-bot/photo-check', [
+            'instructions' => $this->instructions(['store_types' => 'Mini-grocery: walk-in store.', 'kits' => 'Mini-grocery: Large tarp']),
+            'store_photos' => [$img, $img],
+            'permit' => $img,
+        ])->assertOk()
+            ->assertJsonPath('store_type', 'mini_grocery')
+            ->assertJsonPath('store_type_label', 'Mini-Grocery')
+            ->assertJsonPath('needs_review', false)
+            ->assertJsonPath('permit.expired', true)
+            ->assertJsonPath('permit.owner_name', null)
+            ->assertJsonPath('kit', 'Large tarp');
+
+        $call = $fake->calls[0];
+        $this->assertStringContainsString('Mini-grocery: walk-in store.', $call['system']);
+        $this->assertSame(config('messenger_bot.photo_check.effort'), $call['options']['effort']);
+        $images = array_values(array_filter($call['messages'][0]['content'], fn ($b) => $b['type'] === 'image'));
+        $this->assertCount(3, $images);
+        $this->assertSame('image/jpeg', $images[0]['source']['media_type']);
+    }
+
+    public function test_photo_check_always_asks_for_review_when_unsure_or_without_a_permit(): void
+    {
+        $this->signIn();
+        $img = ['media_type' => 'image/png', 'data' => base64_encode('x')];
+        $body = ['instructions' => $this->instructions(), 'store_photos' => [$img]];
+
+        // The model says no review is needed, but no permit was sent.
+        $this->fakePhotoClient(json_encode(['store_type' => 'small_sari_sari', 'confidence' => 'high', 'reason' => 'Window counter.', 'needs_review' => false, 'permit' => null]));
+        $this->postJson('/api/messenger-bot/photo-check', $body)->assertOk()->assertJsonPath('needs_review', true)->assertJsonPath('permit_sent', false);
+
+        // An unknown store type becomes "unclear" and loses its kit.
+        $this->fakePhotoClient(json_encode(['store_type' => 'supermarket', 'confidence' => 'certain', 'kit' => 'Huge tarp', 'needs_review' => false]));
+        $this->postJson('/api/messenger-bot/photo-check', $body)->assertOk()
+            ->assertJsonPath('store_type', 'unclear')->assertJsonPath('confidence', 'low')->assertJsonPath('kit', null)->assertJsonPath('needs_review', true);
+
+        // An answer that is not JSON is reported, not guessed.
+        $this->fakePhotoClient('Sorry, I cannot tell.');
+        $this->postJson('/api/messenger-bot/photo-check', $body)->assertStatus(503);
+    }
+
+    public function test_photo_check_rejects_bad_uploads(): void
+    {
+        $this->signIn();
+        $img = ['media_type' => 'image/jpeg', 'data' => base64_encode('x')];
+
+        $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => []])->assertStatus(422);
+        $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => array_fill(0, 5, $img)])->assertStatus(422);
+        $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [['media_type' => 'application/pdf', 'data' => 'abcd']]])->assertStatus(422);
+        $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [['media_type' => 'image/jpeg', 'data' => 'not base64!']]])->assertStatus(422);
+
+        $this->signIn(User::REPRESENTATIVE);
+        $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [$img]])->assertStatus(403);
+    }
+
+    public function test_fixed_rules_come_first_and_empty_sections_are_left_out(): void
+    {
+        $prompt = BotPrompt::build($this->instructions(['never_say' => 'No health claims.']));
+
+        $this->assertStringStartsWith('You are the Messenger assistant of BGE Corporation', $prompt);
+        $this->assertStringContainsString("## Never say or do\n\nNo health claims.", $prompt);
+        $this->assertStringNotContainsString('## Tone and language', $prompt);
+        $this->assertLessThan(strpos($prompt, 'No health claims.'), strpos($prompt, 'Fixed rules.'));
+    }
+}

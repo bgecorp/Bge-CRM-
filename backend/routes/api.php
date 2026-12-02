@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FollowUpController;
+use App\Http\Controllers\MessengerBotController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PerformanceController;
 use App\Http\Controllers\PredictionController;
@@ -59,6 +60,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::get('/settings', [SettingsController::class, 'show']);
         Route::put('/settings', [SettingsController::class, 'update']);
+
+        // Messenger bot instructions (Settings > Messenger Bot).
+        Route::get('/messenger-bot', [MessengerBotController::class, 'show']);
+        Route::put('/messenger-bot', [MessengerBotController::class, 'update']);
+        Route::post('/messenger-bot/versions/{version}/restore', [MessengerBotController::class, 'restore']);
+        Route::post('/messenger-bot/test', [MessengerBotController::class, 'test'])->middleware('throttle:20,1');
+        Route::post('/messenger-bot/photo-check', [MessengerBotController::class, 'photoCheck'])->middleware('throttle:10,1');
 
         Route::apiResource('sales-reps', SalesRepController::class)->except(['index', 'show']);
 

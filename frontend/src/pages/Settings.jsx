@@ -2,16 +2,18 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Empty, Field, PageHeader, Panel, useApi } from '../components.jsx';
+import MessengerBotSettings from './MessengerBotSettings.jsx';
 
 export default function Settings() {
   return (
     <>
-      <PageHeader title="Settings" subtitle="Prediction rules, sales team and products" />
+      <PageHeader title="Settings" subtitle="Prediction rules, sales team, products and the Messenger bot" />
       <ForecastSettings />
       <div className="grid-2">
         <Reps />
         <ProductsLink />
       </div>
+      <MessengerBotSettings />
     </>
   );
 }
