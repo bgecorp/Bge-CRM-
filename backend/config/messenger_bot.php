@@ -25,6 +25,19 @@ return [
         'max_image_chars' => 5_000_000,
     ],
 
+    // Live conversations (Conversations page, and Messenger once it is connected).
+    'conversation' => [
+        // A staff member counts as "in the chat" for this long after their last reply. While they
+        // are, the bot waits (Settings: messenger_staff_wait_seconds) before answering a new message.
+        'staff_active_minutes' => 15,
+        // Most recent messages given to Claude, and how many of the newest pictures are shown to it.
+        'history_messages' => 40,
+        'history_images' => 6,
+        'max_steps' => 4,
+        // Sent when Claude cannot reply (API down, key expired), so the customer is never left with silence.
+        'fallback_reply' => 'Salamat po sa mensahe ninyo! Natanggap na po namin ito at babalikan po kayo ng aming team sa lalong madaling panahon.',
+    ],
+
     // Longest text allowed in each short field, and in the detailed instructions.
     'section_max_chars' => 4000,
     'detailed_max_chars' => 60000,

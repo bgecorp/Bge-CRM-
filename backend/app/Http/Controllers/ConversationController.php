@@ -1,0 +1,149 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\MessengerConversation;
+use App\Models\MessengerMessage;
+use App\Services\CrmSettings;
+use App\Services\MessengerBot\Conversations;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use RuntimeException;
+
+/** The Conversations page: every chat the bot handles, plus a test chat to try it without Messenger. */
+class ConversationController extends Controller
+{
+    public function __construct(private Conversations $conversations, private CrmSettings $settings) {}
+
+    public function index(Request $request)
+    {
+        $filter = $request->query('filter');
+        $list = MessengerConversation::query()
+            ->when($filter === 'needs_human', fn ($q) => $q->where('needs_human', true))
+            ->when($filter === 'paused', fn ($q) => $q->where('bot_paused', true))
+            ->with('application:id,status,store_name')
+            ->addSelect(['last_text' => MessengerMessage::select('text')->whereColumn('messenger_conversation_id', 'messenger_conversations.id')->latest('id')->limit(1)])
+            ->addSelect(['last_sender' => MessengerMessage::select('sender')->whereColumn('messenger_conversation_id', 'messenger_conversations.id')->latest('id')->limit(1)])
+            ->orderByDesc('updated_at')->orderByDesc('id')->limit(300)->get();
+
+        return [
+            'conversations' => $list,
+            'counts' => [
+                'all' => MessengerConversation::count(),
+                'needs_human' => MessengerConversation::where('needs_human', true)->count(),
+                'paused' => MessengerConversation::where('bot_paused', true)->count(),
+            ],
+            'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
+        ];
+    }
+
+    public function show(MessengerConversation $conversation)
+    {
+        return $this->full($conversation);
+    }
+
+    /** Starts a test chat: you play the customer (and the staff member) to try the bot. */
+    public function startTest(Request $request)
+    {
+        $data = $request->validate(['customer_name' => ['nullable', 'string', 'max:255']]);
+
+        return response()->json($this->full($this->conversations->start('test', null, $data['customer_name'] ?? 'Test customer')), 201);
+    }
+
+    /** Test chat only: a message (text, a picture, or both) as the customer. */
+    public function customerMessage(Request $request, MessengerConversation $conversation)
+    {
+        $this->testOnly($conversation);
+        $data = $request->validate([
+            'text' => ['nullable', 'required_without:image', 'string', 'max:4000'],
+            'image' => ['nullable', 'array'],
+            'image.media_type' => ['required_with:image', Rule::in(['image/jpeg', 'image/png', 'image/webp'])],
+            'image.data' => ['required_with:image', 'string', 'max:'.config('messenger_bot.photo_check.max_image_chars'), 'regex:/^[A-Za-z0-9+\/]+=*$/'],
+        ]);
+
+        try {
+            $this->conversations->customerMessage($conversation, $data['text'] ?? null, $data['image'] ?? null);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return $this->full($conversation);
+    }
+
+    /** Test chat only: a reply as a staff member, the way one would arrive from Business Suite. */
+    public function staffMessage(Request $request, MessengerConversation $conversation)
+    {
+        $this->testOnly($conversation);
+        $data = $request->validate(['text' => ['required', 'string', 'max:4000']]);
+        $this->conversations->staffMessage($conversation, $data['text']);
+
+        return $this->full($conversation);
+    }
+
+    /**
+     * Lets the bot answer this chat if its waiting time is over. The page calls this while a
+     * chat is open, so the test chat works even before the server's every-minute job is set up.
+     */
+    public function answer(MessengerConversation $conversation)
+    {
+        $this->conversations->answer($conversation);
+        // The photo check is slow, so it runs after this response has been sent.
+        app()->terminating(fn () => $this->conversations->runPendingChecks(1));
+
+        return $this->full($conversation);
+    }
+
+    public function update(Request $request, MessengerConversation $conversation)
+    {
+        $data = $request->validate([
+            'bot_paused' => ['sometimes', 'boolean'],
+            'needs_human' => ['sometimes', 'boolean', 'declined'],
+        ]);
+        if (array_key_exists('bot_paused', $data)) {
+            $this->conversations->setPaused($conversation, (bool) $data['bot_paused']);
+        }
+        if (array_key_exists('needs_human', $data)) {
+            $conversation->update(['needs_human' => false, 'human_reason' => null]);
+        }
+
+        return $this->full($conversation);
+    }
+
+    public function destroy(MessengerConversation $conversation)
+    {
+        $this->conversations->delete($conversation);
+
+        return response()->noContent();
+    }
+
+    /** A picture the customer sent. Signed-in super admins only. */
+    public function image(MessengerConversation $conversation, MessengerMessage $message)
+    {
+        abort_unless(
+            $message->messenger_conversation_id === $conversation->id && $message->image_path && Storage::disk('local')->exists($message->image_path),
+            404,
+        );
+
+        return response(Storage::disk('local')->get($message->image_path), 200, [
+            'Content-Type' => $message->image_media_type,
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    private function testOnly(MessengerConversation $conversation): void
+    {
+        abort_unless($conversation->channel === 'test', 422, 'Only test chats can be typed into here. Real chats are answered in Meta Business Suite.');
+    }
+
+    private function full(MessengerConversation $conversation): array
+    {
+        $conversation = $conversation->fresh()->load(['messages', 'application:id,status,store_name,checked_at,check_error']);
+
+        return array_merge($conversation->toArray(), [
+            'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
+            'server_time' => now()->toIso8601String(),
+        ]);
+    }
+}

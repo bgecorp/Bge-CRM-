@@ -1,0 +1,32 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+/** One customer's chat with the Page: the bot's, the staff's and the customer's messages. */
+class MessengerConversation extends Model
+{
+    protected $fillable = [
+        'channel', 'external_id', 'customer_name', 'details', 'needs_human', 'human_reason', 'bot_paused',
+        'last_customer_at', 'last_staff_at', 'last_bot_at', 'answer_due_at', 'answering_at', 'bot_error', 'store_application_id',
+    ];
+
+    protected $casts = [
+        'details' => 'array', 'needs_human' => 'boolean', 'bot_paused' => 'boolean',
+        'last_customer_at' => 'datetime', 'last_staff_at' => 'datetime', 'last_bot_at' => 'datetime',
+        'answer_due_at' => 'datetime', 'answering_at' => 'datetime',
+    ];
+
+    protected $hidden = ['external_id', 'answering_at'];
+
+    public function messages()
+    {
+        return $this->hasMany(MessengerMessage::class)->orderBy('id');
+    }
+
+    public function application()
+    {
+        return $this->belongsTo(StoreApplication::class, 'store_application_id');
+    }
+}

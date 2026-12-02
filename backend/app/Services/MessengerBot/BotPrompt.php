@@ -2,6 +2,8 @@
 
 namespace App\Services\MessengerBot;
 
+use App\Models\MessengerConversation;
+
 /**
  * Builds the Messenger bot's system prompt: fixed rules written in code (the owner
  * cannot edit them away in Settings), followed by the owner's instructions.
@@ -20,6 +22,42 @@ class BotPrompt
         }
 
         return implode("\n\n", $parts);
+    }
+
+    /** The prompt for a live conversation: adds how to use the tools and what is saved so far. */
+    public static function live(array $instructions, MessengerConversation $conversation): string
+    {
+        $details = array_filter($conversation->details ?? []);
+        $saved = $details ? implode('; ', array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($details), $details)) : 'nothing yet';
+        $application = $conversation->application;
+        $status = match ($application?->status) {
+            null => 'not sent to the team yet',
+            'new' => 'sent, waiting for the team to review',
+            default => "decided by the team ({$application->status}). Do not tell the customer the result; the team will tell them",
+        };
+        $name = $conversation->customer_name ?: 'unknown';
+
+        $live = <<<TXT
+# This conversation
+
+You are in a live chat. Your reply is sent to the customer as it is, so write only what the customer should read.
+
+How to work:
+- When the customer gives the store name, the owner's name, a mobile number or the address, save it with save_details straight away.
+- Pictures from the customer are numbered, for example "[Picture #12 from the customer:]". Look at each one. If a store picture is too dark, too close or not a store, ask kindly for a better one.
+- When you have the store name and at least one clear picture of the store, send the application with submit_application, naming the pictures by number. Send it even without a permit if the customer has none to give now; they can send it later.
+- You never decide the store type, the kit or the approval. After sending the application, say it was received and that the team will review it.
+- Use ask_team when the owner's instructions say to hand over, when you do not have the answer, or when the customer wants a person. Then say a team member will reply here, and keep answering whatever else you can. Never go silent and never pretend to be a person.
+- Earlier replies in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
+- Keep replies short, as in a chat.
+
+Saved for this customer so far:
+- Name on Messenger: {$name}
+- Details: {$saved}
+- Application: {$status}
+TXT;
+
+        return self::build($instructions)."\n\n".$live;
     }
 
     private static function fixedRules(): string

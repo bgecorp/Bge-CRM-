@@ -2,6 +2,7 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -28,3 +29,23 @@ Artisan::command('crm:create-admin', function () {
     App\Models\User::create(compact('name', 'email', 'password') + ['role' => App\Models\User::SUPER_ADMIN]);
     $this->info("Super admin {$email} created. Sign in at the CRM page.");
 })->purpose('Create a super admin account');
+
+// Messenger bot: answers chats whose waiting time is over, and runs photo checks.
+// The server starts this every minute; it keeps looking every few seconds for most of
+// that minute, so a waiting customer is answered within seconds of their time coming up.
+Artisan::command('messenger:tick {--once : Look once and stop}', function (App\Services\MessengerBot\Conversations $conversations) {
+    $until = now()->addSeconds(50);
+    do {
+        $answered = $conversations->answerDue();
+        $checked = $conversations->runPendingChecks();
+        if ($answered || $checked) {
+            $this->info("Answered {$answered} chat(s), checked {$checked} application(s).");
+        }
+        if ($this->option('once') || now()->gte($until)) {
+            break;
+        }
+        sleep(5);
+    } while (true);
+})->purpose('Answer waiting Messenger chats and check new applications');
+
+Schedule::command('messenger:tick')->everyMinute()->withoutOverlapping(3);

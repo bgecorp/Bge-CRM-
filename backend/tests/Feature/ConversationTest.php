@@ -1,0 +1,285 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\MessengerConversation;
+use App\Models\StoreApplication;
+use App\Models\User;
+use App\Services\MessengerBot\Conversations;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Tests\TestCase;
+
+class ConversationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const IMG = ['media_type' => 'image/jpeg', 'data' => 'ZmFrZS1pbWFnZQ=='];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('local');
+    }
+
+    /** A fake Claude that returns the queued replies in order. Each is text, or a list of content blocks. */
+    private function fakeClaude(array $replies): object
+    {
+        $fake = new class
+        {
+            public array $calls = [];
+
+            public array $replies = [];
+
+            public bool $fail = false;
+
+            public function send(string $system, array $tools, array $messages, array $options = []): array
+            {
+                if ($this->fail) {
+                    throw new RuntimeException('Could not reach the Claude API.');
+                }
+                $this->calls[] = compact('system', 'tools', 'messages', 'options');
+                $next = array_shift($this->replies) ?? 'OK po.';
+                $content = is_string($next) ? [['type' => 'text', 'text' => $next]] : $next;
+                $usesTool = collect($content)->contains('type', 'tool_use');
+
+                return ['content' => $content, 'stop_reason' => $usesTool ? 'tool_use' : 'end_turn'];
+            }
+        };
+        $fake->replies = $replies;
+        app()->instance('messenger_bot.client', $fake);
+
+        return $fake;
+    }
+
+    private function tool(string $name, array $input, string $id = 'call_1'): array
+    {
+        return ['type' => 'tool_use', 'id' => $id, 'name' => $name, 'input' => $input];
+    }
+
+    private function chat(): int
+    {
+        return $this->postJson('/api/conversations/test')->assertCreated()->json('id');
+    }
+
+    public function test_the_bot_answers_a_customer_straight_away_when_no_staff_member_is_in_the_chat(): void
+    {
+        $this->signIn();
+        $claude = $this->fakeClaude(['Opo, libre po ang trial!']);
+        $id = $this->chat();
+
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Libre ba talaga?'])->assertOk()
+            ->assertJsonCount(1, 'messages');
+        $res = $this->postJson("/api/conversations/{$id}/answer")->assertOk()->assertJsonCount(2, 'messages')
+            ->assertJsonPath('messages.1.sender', 'bot')->assertJsonPath('messages.1.text', 'Opo, libre po ang trial!')
+            ->assertJsonPath('answer_due_at', null);
+
+        $this->assertStringContainsString('Fixed rules', $claude->calls[0]['system']);
+        $this->assertStringContainsString('# This conversation', $claude->calls[0]['system']);
+        $this->assertSame('claude-opus-5-5', $claude->calls[0]['options']['model']);
+        $this->assertSame(['save_details', 'submit_application', 'ask_team'], array_column($claude->calls[0]['tools'], 'name'));
+        $this->assertNull($res->json('bot_error'));
+    }
+
+    public function test_the_bot_waits_for_a_staff_member_who_is_in_the_chat_then_answers_if_they_do_not(): void
+    {
+        $this->signIn();
+        $claude = $this->fakeClaude(['Sagot ng bot.']);
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Hello'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/staff-message", ['text' => 'Hi po, si Ana ito.'])->assertOk()
+            ->assertJsonPath('answer_due_at', null);
+
+        // The customer writes again while the staff member is in the chat: the bot holds for 60 seconds.
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Magkano po ang reorder?'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk()->assertJsonCount(3, 'messages');
+        $this->assertSame([], $claude->calls);
+        $this->travel(30)->seconds();
+        $this->assertSame(0, app(Conversations::class)->answerDue());
+
+        // Nobody replied within the minute, so the bot answers. The customer is not left waiting.
+        $this->travel(31)->seconds();
+        $this->assertSame(1, app(Conversations::class)->answerDue());
+        $this->getJson("/api/conversations/{$id}")->assertJsonCount(4, 'messages')->assertJsonPath('messages.3.sender', 'bot');
+
+        // The staff reply reached Claude as one of the Page's own replies.
+        $this->assertSame(['user', 'assistant', 'user'], array_column($claude->calls[0]['messages'], 'role'));
+    }
+
+    public function test_a_staff_reply_within_the_wait_keeps_the_bot_quiet(): void
+    {
+        $this->signIn();
+        $claude = $this->fakeClaude([]);
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Hello'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/staff-message", ['text' => 'Hi po.'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'May tanong ako'])->assertOk();
+        $this->travel(20)->seconds();
+        $this->postJson("/api/conversations/{$id}/staff-message", ['text' => 'Ano po iyon?'])->assertOk();
+
+        $this->travel(5)->minutes();
+        $this->assertSame(0, app(Conversations::class)->answerDue());
+        $this->assertSame([], $claude->calls);
+    }
+
+    public function test_the_wait_follows_the_setting_and_ends_once_staff_have_left_the_chat(): void
+    {
+        $this->signIn();
+        $this->fakeClaude([]);
+        $this->putJson('/api/settings', ['messenger_staff_wait_seconds' => 10])->assertOk();
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Hello'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/staff-message", ['text' => 'Hi po.'])->assertOk();
+
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Isa pa'])->assertOk()->assertJsonPath('staff_wait_seconds', 10);
+        $this->travel(11)->seconds();
+        $this->assertSame(1, app(Conversations::class)->answerDue());
+
+        // Twenty minutes later the staff member is no longer in the chat: no wait at all.
+        $this->travel(20)->minutes();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Nandiyan pa po ba?'])->assertOk();
+        $this->assertSame(1, app(Conversations::class)->answerDue());
+    }
+
+    public function test_the_bot_saves_details_and_sends_the_application_with_the_pictures(): void
+    {
+        $this->signIn();
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Nena Store po, Purok 2 Kauswagan', 'image' => self::IMG])->assertOk();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['image' => self::IMG])->assertOk();
+        $messages = MessengerConversation::find($id)->messages;
+        [$photo, $permit] = [$messages[0]->id, $messages[1]->id];
+
+        $claude = $this->fakeClaude([
+            [$this->tool('save_details', ['store_name' => 'Nena Store', 'address' => 'Purok 2 Kauswagan'])],
+            [$this->tool('submit_application', ['store_pictures' => [$photo], 'permit_picture' => $permit], 'call_2')],
+            'Natanggap na po ang application ninyo. Ire-review po ng team.',
+            // The photo check, which runs after the reply has gone out.
+            json_encode(['store_type' => 'small_sari_sari', 'confidence' => 'high', 'reason' => 'Window store.', 'photo_concerns' => [], 'permit' => ['readable' => true, 'concerns' => []], 'needs_review' => false, 'summary' => 'Looks fine.']),
+        ]);
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk()
+            ->assertJsonPath('messages.2.text', 'Natanggap na po ang application ninyo. Ire-review po ng team.')
+            ->assertJsonPath('details.store_name', 'Nena Store')->assertJsonPath('application.status', 'new');
+
+        $app = StoreApplication::sole();
+        $this->assertSame(['messenger', 'Nena Store', 'Purok 2 Kauswagan'], [$app->source, $app->store_name, $app->address]);
+        $this->assertSame(['store_photo', 'permit'], $app->files->pluck('kind')->all());
+        $this->assertCount(2, Storage::disk('local')->allFiles("applications/{$app->id}"));
+
+        // Claude saw both pictures, each with its number, and the saved details on the next step.
+        $first = json_encode($claude->calls[0]['messages']);
+        $this->assertStringContainsString("[Picture #{$photo} from the customer:]", $first);
+        $this->assertSame(2, substr_count($first, '"type":"image"'));
+        $this->assertStringContainsString('store_name: Nena Store', $claude->calls[1]['system']);
+        $this->assertStringContainsString('sent, waiting for the team to review', $claude->calls[2]['system']);
+
+        // The check ran after the reply was sent, and is not run twice.
+        $this->assertCount(4, $claude->calls);
+        $this->assertSame('small_sari_sari', $app->fresh()->check['store_type']);
+        $this->assertSame(0, app(Conversations::class)->runPendingChecks());
+    }
+
+    public function test_the_bot_cannot_use_another_customers_picture_or_submit_without_a_store_name(): void
+    {
+        $this->signIn();
+        $other = $this->chat();
+        $this->postJson("/api/conversations/{$other}/customer-message", ['image' => self::IMG])->assertOk();
+        $foreign = MessengerConversation::find($other)->messages[0]->id;
+
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Apply po ako'])->assertOk();
+        $claude = $this->fakeClaude([
+            [$this->tool('submit_application', ['store_pictures' => [$foreign]])],
+            [$this->tool('save_details', ['store_name' => 'Tindahan'], 'call_2'), $this->tool('submit_application', ['store_pictures' => [$foreign]], 'call_3')],
+            'Paki-send po ng picture ng tindahan.',
+        ]);
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk();
+
+        $this->assertSame(0, StoreApplication::count());
+        $results = collect($claude->calls[2]['messages'])->flatMap(fn ($m) => is_array($m['content']) ? $m['content'] : [])->where('type', 'tool_result')->values();
+        $this->assertTrue($results[0]['is_error']);
+        $this->assertStringContainsString('store name', $results[0]['content']);
+        $this->assertTrue($results[2]['is_error']);
+        $this->assertStringContainsString('not one of this customer', $results[2]['content']);
+    }
+
+    public function test_asking_the_team_flags_the_chat_but_the_bot_keeps_answering(): void
+    {
+        $this->signIn();
+        $this->fakeClaude([
+            [$this->tool('ask_team', ['reason' => 'Wants a bulk discount.'])],
+            'Ipapasa ko po sa team; may sasagot po sa inyo dito.',
+            'Opo, libre po ang shipping.',
+        ]);
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Pwede discount sa 100 packs?'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk()
+            ->assertJsonPath('needs_human', true)->assertJsonPath('human_reason', 'Wants a bulk discount.')->assertJsonPath('messages.1.sender', 'bot');
+        $this->getJson('/api/conversations?filter=needs_human')->assertJsonPath('counts.needs_human', 1)->assertJsonCount(1, 'conversations');
+
+        // Flagged for a person, yet the next question still gets an answer.
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Libre shipping?'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk()->assertJsonPath('messages.3.text', 'Opo, libre po ang shipping.');
+
+        // A staff reply clears the flag.
+        $this->postJson("/api/conversations/{$id}/staff-message", ['text' => 'Hello po, tungkol sa discount...'])->assertOk()->assertJsonPath('needs_human', false);
+    }
+
+    public function test_if_claude_is_down_the_customer_still_gets_a_holding_message_and_staff_are_alerted(): void
+    {
+        $this->signIn();
+        $claude = $this->fakeClaude([]);
+        $claude->fail = true;
+        $id = $this->chat();
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Hello'])->assertOk();
+
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk()
+            ->assertJsonPath('messages.1.sender', 'bot')->assertJsonPath('messages.1.text', config('messenger_bot.conversation.fallback_reply'))
+            ->assertJsonPath('needs_human', true)->assertJsonPath('bot_error', 'Could not reach the Claude API.')->assertJsonPath('answer_due_at', null);
+    }
+
+    public function test_pausing_stops_the_bot_and_resuming_answers_what_was_missed(): void
+    {
+        $this->signIn();
+        $claude = $this->fakeClaude(['Narito na po ulit ako.']);
+        $id = $this->chat();
+        $this->putJson("/api/conversations/{$id}", ['bot_paused' => true])->assertOk()->assertJsonPath('bot_paused', true);
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Hello?'])->assertOk()->assertJsonPath('answer_due_at', null);
+        $this->assertSame(0, app(Conversations::class)->answerDue());
+        $this->assertSame([], $claude->calls);
+
+        $this->putJson("/api/conversations/{$id}", ['bot_paused' => false])->assertOk();
+        $this->assertSame(1, app(Conversations::class)->answerDue());
+        $this->getJson("/api/conversations/{$id}")->assertJsonPath('messages.1.text', 'Narito na po ulit ako.');
+    }
+
+    public function test_pictures_are_private_and_deleting_a_chat_removes_them(): void
+    {
+        $this->signIn();
+        $id = $this->chat();
+        $res = $this->postJson("/api/conversations/{$id}/customer-message", ['image' => self::IMG])->assertOk()
+            ->assertJsonPath('messages.0.has_image', true)->assertJsonMissingPath('messages.0.image_path');
+        $messageId = $res->json('messages.0.id');
+        $this->assertSame('fake-image', $this->get("/api/conversations/{$id}/messages/{$messageId}/image")->assertOk()->getContent());
+
+        $other = $this->chat();
+        $this->get("/api/conversations/{$other}/messages/{$messageId}/image")->assertNotFound();
+
+        $this->deleteJson("/api/conversations/{$id}")->assertNoContent();
+        $this->assertSame([], Storage::disk('local')->allFiles("conversations/{$id}"));
+    }
+
+    public function test_only_the_super_admin_can_see_conversations_and_real_chats_cannot_be_typed_into(): void
+    {
+        $this->signIn(User::REPRESENTATIVE);
+        $this->getJson('/api/conversations')->assertForbidden();
+        $this->postJson('/api/conversations/test')->assertForbidden();
+
+        $this->signIn();
+        $real = app(Conversations::class)->start('messenger', 'psid-1', 'Real Customer');
+        $this->postJson("/api/conversations/{$real->id}/customer-message", ['text' => 'x'])->assertStatus(422);
+        $this->postJson("/api/conversations/{$real->id}/staff-message", ['text' => 'x'])->assertStatus(422);
+        $this->assertSame($real->id, app(Conversations::class)->start('messenger', 'psid-1', 'Real Customer')->id);
+    }
+}

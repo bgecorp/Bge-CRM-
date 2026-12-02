@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FollowUpController;
 use App\Http\Controllers\MessengerBotController;
@@ -75,6 +76,17 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/applications/{application}/decide', [StoreApplicationController::class, 'decide']);
         Route::delete('/applications/{application}', [StoreApplicationController::class, 'destroy']);
         Route::get('/applications/{application}/files/{file}', [StoreApplicationController::class, 'file']);
+
+        // Messenger conversations (Conversations page) and the test chat.
+        Route::get('/conversations', [ConversationController::class, 'index']);
+        Route::post('/conversations/test', [ConversationController::class, 'startTest'])->middleware('throttle:20,1');
+        Route::get('/conversations/{conversation}', [ConversationController::class, 'show']);
+        Route::put('/conversations/{conversation}', [ConversationController::class, 'update']);
+        Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy']);
+        Route::post('/conversations/{conversation}/customer-message', [ConversationController::class, 'customerMessage'])->middleware('throttle:30,1');
+        Route::post('/conversations/{conversation}/staff-message', [ConversationController::class, 'staffMessage'])->middleware('throttle:30,1');
+        Route::post('/conversations/{conversation}/answer', [ConversationController::class, 'answer'])->middleware('throttle:60,1');
+        Route::get('/conversations/{conversation}/messages/{message}/image', [ConversationController::class, 'image']);
 
         Route::post('/messenger-bot/photo-check', [MessengerBotController::class, 'photoCheck'])->middleware('throttle:10,1');
 

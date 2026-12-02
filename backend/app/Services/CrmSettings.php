@@ -18,6 +18,9 @@ class CrmSettings
         'moderate_max_days' => 14,
         // Follow-up reminder this many days after a customer's first order of a product.
         'first_order_follow_up_days' => 5,
+        // Messenger: when a staff member is in a chat, the bot gives them this many seconds
+        // to answer a new customer message before it answers itself.
+        'messenger_staff_wait_seconds' => 60,
     ];
 
     public const RULES = [
@@ -26,6 +29,7 @@ class CrmSettings
         'frequent_max_days' => ['integer', 'min:1', 'max:90'],
         'moderate_max_days' => ['integer', 'min:1', 'max:365'],
         'first_order_follow_up_days' => ['integer', 'min:1', 'max:60'],
+        'messenger_staff_wait_seconds' => ['integer', 'min:0', 'max:3600'],
     ];
     private ?array $cache = null;
 
