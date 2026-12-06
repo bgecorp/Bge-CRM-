@@ -1,7 +1,7 @@
 import LoginCard from './LoginCard.jsx';
 import './login.css';
 
-/** The /login page: the city background with the 3D logo, and the sign-in card. */
+/** The /login page: the city background and the sign-in card. */
 export default function LoginPage({ onSignedIn }) {
   return (
     <div className="lg-page">
