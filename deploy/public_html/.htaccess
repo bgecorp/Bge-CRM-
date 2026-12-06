@@ -25,6 +25,15 @@ Options -MultiViews -Indexes
     RewriteRule ^ index.html [L]
 </IfModule>
 
+# Browser caching. The page (index.html) and pictures are re-checked with the server on every
+# visit, so a new deploy shows up right away in every browser (unchanged files are not
+# downloaded again). Built files in /assets have their content in the name, so they never go stale.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(html|png|jpe?g|webp|svg|ico|gif)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>
+
 # Never serve hidden or settings files.
 <FilesMatch "^\.|\.(env|sql|log|lock)$">
     Require all denied
