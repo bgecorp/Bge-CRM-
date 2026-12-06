@@ -35,28 +35,28 @@
 }
 .lg-bg { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; -webkit-user-drag: none; }
 
-/* A soft frosted glow around the card. It covers the part of the picture where the sample card
-   was painted (x 648-1192, y 98-862) and fades into the photo, starting where the city skyline ends (x ~640). */
+/* A soft frosted glow behind the card. It is an oval centered on the card, so it is even on
+   all sides, strongest right behind the card and fading smoothly into the photo with no edge. */
 .lg-halo {
   position: absolute;
-  left: calc(var(--pic) * 642);
-  top: calc(var(--pic) * -20);
-  width: calc(var(--pic) * 658);
-  height: calc(var(--pic) * 1000);
-  background: rgba(255, 255, 255, 0.12);
-  -webkit-backdrop-filter: blur(26px);
-  backdrop-filter: blur(26px);
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 4%, #000 84%, transparent), linear-gradient(transparent, #000 10%, #000 90%, transparent);
-  -webkit-mask-composite: source-in;
-  mask-image: linear-gradient(to right, transparent, #000 4%, #000 84%, transparent), linear-gradient(transparent, #000 10%, #000 90%, transparent);
-  mask-composite: intersect;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--px) * 525 * 2.1);
+  height: calc(var(--px) * 640 * 1.55);
+  background: rgba(255, 255, 255, 0.10);
+  -webkit-backdrop-filter: blur(18px) saturate(1.05);
+  backdrop-filter: blur(18px) saturate(1.05);
+  --lg-fade: radial-gradient(closest-side, #000 52%, rgba(0, 0, 0, 0.85) 62%, rgba(0, 0, 0, 0.55) 74%, rgba(0, 0, 0, 0.25) 86%, rgba(0, 0, 0, 0.07) 95%, transparent 100%);
+  -webkit-mask-image: var(--lg-fade);
+  mask-image: var(--lg-fade);
   pointer-events: none;
 }
 
 /* ---------- Card ---------- */
 .lg-card {
   position: absolute;
-  left: calc(var(--pic) * 919);
+  left: 50%; /* dead center of the screen (the stage is centered on the screen) */
   top: 50%;
   transform: translate(-50%, -50%);
   box-sizing: border-box;
@@ -191,14 +191,10 @@
     display: grid; place-items: center; padding: 24px 16px; box-sizing: border-box;
     container-type: normal; --px: calc(0.84px * var(--lg-scale));
   }
-  /* Only the part of the picture right of x ~640 of 1671 is shown, so the card sits over the
-     frosted middle and the glass buildings. The picture is anchored to its right
-     edge and sized so that x ~660 is the left edge of the screen, or further right if the
-     screen is tall and the picture must be bigger to cover it. */
+  /* The picture covers the whole screen, centered. */
   .lg-bg {
-    position: fixed; top: 50%; right: 0; left: auto; bottom: auto;
-    width: max(calc(100vw * 1671 / 1011), calc(100vh * 1671 / 941)); height: auto; max-width: none;
-    transform: translateY(-50%); object-fit: fill;
+    position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
+    max-width: none; object-fit: cover; object-position: center;
   }
   .lg-card { position: relative; left: auto; top: auto; transform: none; width: min(calc(460px * var(--lg-scale)), 100%); }
   .lg-input input { font-size: 16px; }
