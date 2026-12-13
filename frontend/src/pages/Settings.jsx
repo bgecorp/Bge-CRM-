@@ -20,6 +20,8 @@ export default function Settings() {
   );
 }
 
+const RULE_KEYS = ['frequent_max_days', 'moderate_max_days', 'first_order_follow_up_days', 'recent_weighting', 'weighting_half_life_days'];
+
 function ForecastSettings() {
   const { data, reload } = useApi(() => api.get('/settings'), []);
   const [form, setForm] = useState(null);
@@ -36,7 +38,8 @@ function ForecastSettings() {
   async function submit(e) {
     e.preventDefault();
     try {
-      await api.put('/settings', values);
+      // Only this form's own rules: the same address also holds other panels' settings (the bot's follow-ups).
+      await api.put('/settings', Object.fromEntries(RULE_KEYS.map((k) => [k, values[k]])));
       setErrors({});
       setForm(null);
       setSaved(true);

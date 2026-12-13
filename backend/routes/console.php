@@ -37,9 +37,10 @@ Artisan::command('messenger:tick {--once : Look once and stop}', function (App\S
     $until = now()->addSeconds(50);
     do {
         $answered = $conversations->answerDue();
+        $followed = $conversations->followUpDue();
         $checked = $conversations->runPendingChecks();
-        if ($answered || $checked) {
-            $this->info("Answered {$answered} chat(s), checked {$checked} application(s).");
+        if ($answered || $followed || $checked) {
+            $this->info("Answered {$answered} chat(s), sent {$followed} follow-up(s), checked {$checked} application(s).");
         }
         if ($this->option('once') || now()->gte($until)) {
             break;

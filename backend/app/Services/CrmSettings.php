@@ -21,6 +21,15 @@ class CrmSettings
         // Messenger: when a staff member is in a chat, the bot gives them this many seconds
         // to answer a new customer message before it answers itself.
         'messenger_staff_wait_seconds' => 60,
+        // Messenger: while a customer has not filled in the form, the bot writes to them again
+        // after they go quiet. Off until the owner switches it on.
+        'messenger_follow_ups' => false,
+        // Minutes to wait before each follow-up, one after the other: after the bot's last
+        // reply, then after the first follow-up, and so on. One number per follow-up.
+        'messenger_follow_up_minutes' => '10, 30, 60, 120, 240',
+        // No follow-ups between these hours (Manila time, 0-23). The same hour twice = no quiet hours.
+        'messenger_follow_up_quiet_from' => 21,
+        'messenger_follow_up_quiet_to' => 7,
     ];
 
     public const RULES = [
@@ -30,6 +39,11 @@ class CrmSettings
         'moderate_max_days' => ['integer', 'min:1', 'max:365'],
         'first_order_follow_up_days' => ['integer', 'min:1', 'max:60'],
         'messenger_staff_wait_seconds' => ['integer', 'min:0', 'max:3600'],
+        'messenger_follow_ups' => ['boolean'],
+        // Up to ten waiting times, each 1 to 1440 minutes, separated by commas.
+        'messenger_follow_up_minutes' => ['string', 'max:80', 'regex:/^\s*(?:[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)(?:\s*,\s*(?:[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)){0,9}\s*$/'],
+        'messenger_follow_up_quiet_from' => ['integer', 'min:0', 'max:23'],
+        'messenger_follow_up_quiet_to' => ['integer', 'min:0', 'max:23'],
     ];
     private ?array $cache = null;
 

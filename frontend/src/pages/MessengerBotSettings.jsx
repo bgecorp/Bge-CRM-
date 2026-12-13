@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Badge, Panel, useApi } from '../components.jsx';
 import BotPicturesPanel from './BotPicturesPanel.jsx';
+import FollowUpsPanel from './FollowUpsPanel.jsx';
 import PhotoCheckPanel from './PhotoCheckPanel.jsx';
 
 // Short help under each field. Titles come from the server (backend/config/messenger_bot.php).
@@ -108,6 +109,8 @@ export default function MessengerBotSettings() {
           </button>
         </div>
       </Panel>
+
+      <FollowUpsPanel />
 
       <BotPicturesPanel />
 

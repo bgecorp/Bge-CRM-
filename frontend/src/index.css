@@ -333,6 +333,12 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 .bot-picture-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .bot-picture-fields { display: grid; gap: 8px; min-width: 0; }
 @media (max-width: 640px) { .bot-picture, .bot-picture-add { grid-template-columns: 1fr; } }
+.follow-ups { display: grid; gap: 14px; }
+.follow-ups-switch { justify-content: flex-start; }
+.follow-ups-steps { display: grid; gap: 8px; }
+.follow-ups-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.follow-ups-step input[type="number"] { width: 90px; }
+.follow-ups-step select { width: auto; }
 .bot-add { width: 110px; height: 110px; display: flex; align-items: center; justify-content: center; text-align: center; border: 1.5px dashed var(--border-strong); border-radius: var(--radius); color: var(--muted); font-size: 13px; cursor: pointer; }
 .bot-add:hover { border-color: var(--blue); color: var(--blue); }
 .bot-photo-error { margin-bottom: 10px; font-size: 13px; }

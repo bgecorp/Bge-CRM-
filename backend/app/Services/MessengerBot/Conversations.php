@@ -9,6 +9,7 @@ use App\Models\Store;
 use App\Models\StoreApplication;
 use App\Services\Assistant\ClaudeClient;
 use App\Services\CrmSettings;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -46,6 +47,9 @@ class Conversations
      */
     private array $picturesAsked = [];
 
+    /** Set by the stop_follow_ups tool while a reply is being written. */
+    private bool $followUpsStopped = false;
+
     public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings, private ManyChatSettings $manychat) {}
 
     public function start(string $channel, ?string $externalId, ?string $name): MessengerConversation
@@ -80,7 +84,8 @@ class Conversations
             // An earlier message already waiting keeps its (earlier) time.
             $due = $due && $due->lt($candidate) ? $due : $candidate;
         }
-        $conversation->update(['last_customer_at' => $now, 'answer_due_at' => $due]);
+        // The customer wrote: the follow-ups that were waiting are off, and a new round starts after the answer.
+        $conversation->update(['last_customer_at' => $now, 'answer_due_at' => $due, 'follow_up_due_at' => null, 'follow_ups_sent' => 0]);
 
         return $message;
     }
@@ -94,7 +99,7 @@ class Conversations
 
         $message = $this->store($conversation, 'staff', $text, null, $externalId);
         // The waiting message has been answered by a person, and a person has now seen the chat.
-        $conversation->update(['last_staff_at' => now(), 'answer_due_at' => null, 'needs_human' => false, 'human_reason' => null]);
+        $conversation->update(['last_staff_at' => now(), 'answer_due_at' => null, 'needs_human' => false, 'human_reason' => null, 'follow_up_due_at' => null]);
 
         return $message;
     }
@@ -179,6 +184,7 @@ class Conversations
         $offerForm = $this->formDue($conversation);
         $this->formAsked = false;
         $this->picturesAsked = [];
+        $this->followUpsStopped = false;
         try {
             $reply = self::withoutCompanyName($this->reply($conversation, $offerForm));
         } catch (RuntimeException $e) {
@@ -195,21 +201,8 @@ class Conversations
             $reply = config('messenger_bot.conversation.fallback_reply');
         }
 
-        $conversation->refresh();
-        $formUrl = null;
-        if (! $error && ($offerForm || $this->formAsked) && $this->formOpen($conversation)) {
-            $conversation->update(['form_token' => $conversation->form_token ?: Str::random(40), 'form_sent_at' => now()]);
-            $formUrl = $this->formUrl($conversation);
-        }
-        // Until we know who the customer is, the three buttons go out; after that, the button for their form.
-        $choice = $formUrl !== null && $conversation->customer_type === null;
-        $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null && ! $choice, $choice);
-        // The pictures the bot picked follow its reply, each as a message of its own. The standard
-        // holding message never carries pictures.
-        $pictures = $error ? [] : array_values($this->picturesAsked);
-        foreach ($pictures as $picture) {
-            $conversation->messages()->create(['sender' => 'bot', 'image_path' => $picture->image_path, 'image_media_type' => $picture->image_media_type, 'image_label' => $picture->name]);
-        }
+        // The standard holding message never carries the form or pictures.
+        [$formUrl, $pictures] = $this->record($conversation, $reply, ! $error && ($offerForm || $this->formAsked), ! $error);
         $newer = $conversation->messages()->where('sender', 'customer')->where('id', '>', $lastSeen)->exists();
         $conversation->update(array_merge([
             'last_bot_at' => now(),
@@ -220,8 +213,193 @@ class Conversations
         ], $error ? ['needs_human' => true, 'human_reason' => 'The bot could not reply, so it sent the standard holding message.'] : []));
 
         $this->deliver($conversation, $reply, $formUrl, $pictures);
+        // The customer may now go quiet: the first follow-up of this round gets its time.
+        if (! $error && ! $newer) {
+            $this->scheduleFollowUp($conversation->refresh());
+        }
 
         return true;
+    }
+
+    /**
+     * Saves a reply of the bot in the chat, with the form button and the pictures that go with it.
+     *
+     * @return array{0: ?string, 1: list<BotPicture>} the form's address when its button goes out, and the pictures
+     */
+    private function record(MessengerConversation $conversation, string $reply, bool $withForm, bool $withPictures, bool $followUp = false): array
+    {
+        $conversation->refresh();
+        $formUrl = null;
+        if ($withForm && $this->formOpen($conversation)) {
+            $conversation->update(['form_token' => $conversation->form_token ?: Str::random(40), 'form_sent_at' => now()]);
+            $formUrl = $this->formUrl($conversation);
+        }
+        // Until we know who the customer is, the three buttons go out; after that, the button for their form.
+        $choice = $formUrl !== null && $conversation->customer_type === null;
+        $message = $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null && ! $choice, $choice);
+        if ($followUp) {
+            $message->update(['follow_up' => true]);
+        }
+        // The pictures the bot picked follow its reply, each as a message of its own.
+        $pictures = $withPictures ? array_values($this->picturesAsked) : [];
+        foreach ($pictures as $picture) {
+            $conversation->messages()->create(['sender' => 'bot', 'image_path' => $picture->image_path, 'image_media_type' => $picture->image_media_type, 'image_label' => $picture->name]);
+        }
+
+        return [$formUrl, $pictures];
+    }
+
+    /** Sends every follow-up whose time has come. Returns how many went out. */
+    public function followUpDue(): int
+    {
+        $count = 0;
+        // A few at a time: customers waiting for an answer come first, and this runs again within seconds.
+        $ids = MessengerConversation::whereNotNull('follow_up_due_at')->where('follow_up_due_at', '<=', now())
+            ->whereNull('answer_due_at')->orderBy('follow_up_due_at')->limit(3)->pluck('id');
+        foreach ($ids as $id) {
+            $count += $this->followUp(MessengerConversation::find($id)) ? 1 : 0;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Writes and sends one follow-up to a customer who went quiet without filling in the form.
+     * A follow-up is a bonus, never a duty: when anything is in the way it is skipped quietly.
+     */
+    public function followUp(MessengerConversation $conversation): bool
+    {
+        if ($conversation->follow_up_due_at === null || $conversation->follow_up_due_at->isFuture() || $conversation->answer_due_at !== null) {
+            return false;
+        }
+        $steps = $this->followUpSteps();
+        if (! $this->followUpWanted($conversation) || ! isset($steps[$conversation->follow_ups_sent])
+            || ! $this->insideMessagingWindow($conversation, now()) || $this->overDailyLimit($conversation)) {
+            $conversation->update(['follow_up_due_at' => null]);
+
+            return false;
+        }
+        // Same claim as answer(): the scheduler and a web request never write to one chat together.
+        $claimed = MessengerConversation::whereKey($conversation->id)
+            ->where(fn ($q) => $q->whereNull('answering_at')->orWhere('answering_at', '<', now()->subMinutes(3)))
+            ->update(['answering_at' => now()]);
+        if (! $claimed) {
+            return false;
+        }
+
+        $lastSeen = (int) $conversation->messages()->max('id');
+        $number = $conversation->follow_ups_sent + 1;
+        $this->formAsked = false;
+        $this->picturesAsked = [];
+        $this->followUpsStopped = false;
+        $reply = null;
+        try {
+            $reply = self::withoutCompanyName($this->reply($conversation, false, $this->followUpNote($conversation, $number, count($steps))));
+        } catch (RuntimeException $e) {
+            // This one is skipped; the next one still gets its turn.
+            Log::warning('Messenger bot could not write a follow-up', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+        }
+
+        $conversation->refresh();
+        $wrote = $conversation->messages()->where('sender', '!=', 'bot')->where('id', '>', $lastSeen)->exists();
+        if ($reply === null || $wrote || $this->followUpsStopped || ! $this->followUpWanted($conversation)) {
+            // Nothing goes out: it could not be written, the customer or the team wrote meanwhile,
+            // the customer filled in the form, or the bot saw the customer wants no more messages.
+            $conversation->update(['answering_at' => null, 'follow_ups_sent' => $wrote ? $conversation->follow_ups_sent : $number, 'follow_up_due_at' => null]);
+            if ($reply === null && ! $wrote) {
+                $this->scheduleFollowUp($conversation->refresh());
+            }
+
+            return false;
+        }
+
+        [$formUrl, $pictures] = $this->record($conversation, $reply, $this->formAsked, true, true);
+        $conversation->update(['last_bot_at' => now(), 'answering_at' => null, 'follow_ups_sent' => $number, 'follow_up_due_at' => null]);
+        if ($this->deliver($conversation, $reply, $formUrl, $pictures, true)) {
+            $this->scheduleFollowUp($conversation->refresh());
+        }
+
+        return true;
+    }
+
+    /** Gives the chat the time of its next follow-up, or none when no follow-up should go out. */
+    private function scheduleFollowUp(MessengerConversation $conversation): void
+    {
+        $due = null;
+        $minutes = $this->followUpSteps()[$conversation->follow_ups_sent] ?? null;
+        if ($minutes !== null && $this->followUpWanted($conversation)) {
+            $at = $this->afterQuietHours(now()->addMinutes($minutes));
+            $due = $this->insideMessagingWindow($conversation, $at) ? $at : null;
+        }
+        if ($due !== null || $conversation->follow_up_due_at !== null) {
+            $conversation->update(['follow_up_due_at' => $due]);
+        }
+    }
+
+    /**
+     * Follow-ups are for a customer who has not filled in the form, in a real chat the bot is answering.
+     * Test chats get none: nobody is waiting in them, and every follow-up is a paid reply.
+     */
+    private function followUpWanted(MessengerConversation $conversation): bool
+    {
+        return $this->settings->get('messenger_follow_ups')
+            && $conversation->channel === 'manychat' && $this->manychat->enabled()
+            && ! $conversation->bot_paused && ! $conversation->follow_ups_stopped
+            // A customer who asked for a person is waiting for the team, not for more of the bot.
+            && ! $conversation->needs_human
+            && $conversation->last_customer_at !== null
+            && $conversation->form_submitted_at === null && $conversation->store_application_id === null
+            // A team member who wrote after the customer has taken this part of the chat.
+            && ! ($conversation->last_staff_at && $conversation->last_staff_at->gte($conversation->last_customer_at));
+    }
+
+    /** @return list<int> minutes to wait before each follow-up, in order */
+    private function followUpSteps(): array
+    {
+        return array_values(array_filter(array_map('intval', explode(',', (string) $this->settings->get('messenger_follow_up_minutes'))), fn (int $m) => $m > 0));
+    }
+
+    /** Messenger lets a Page write to a customer only for 24 hours after the customer's last message. */
+    private function insideMessagingWindow(MessengerConversation $conversation, \DateTimeInterface $at): bool
+    {
+        return $conversation->last_customer_at !== null
+            && $conversation->last_customer_at->copy()->addHours(config('messenger_bot.follow_ups.window_hours'))->gt($at);
+    }
+
+    /** A time that falls in the owner's quiet hours moves to the hour they end. */
+    private function afterQuietHours(Carbon $at): Carbon
+    {
+        $from = (int) $this->settings->get('messenger_follow_up_quiet_from');
+        $to = (int) $this->settings->get('messenger_follow_up_quiet_to');
+        $local = $at->copy()->setTimezone(config('messenger_bot.follow_ups.timezone'));
+        $hour = $local->hour;
+        $quiet = $from < $to ? ($hour >= $from && $hour < $to) : ($from > $to && ($hour >= $from || $hour < $to));
+        if (! $quiet) {
+            return $at;
+        }
+        // Late in the evening the quiet hours end tomorrow; after midnight, today.
+        $end = $local->copy()->setTime($to, 0);
+        if ($from > $to && $hour >= $from) {
+            $end->addDay();
+        }
+
+        return $end->setTimezone($at->getTimezone());
+    }
+
+    /** What the bot is told when it writes a follow-up: there is no new customer message to answer. */
+    private function followUpNote(MessengerConversation $conversation, int $number, int $of): string
+    {
+        $minutes = (int) max(1, ($conversation->last_bot_at ?? $conversation->last_customer_at)->diffInMinutes(now()));
+        $quiet = $minutes < 90 ? "about {$minutes} minute".($minutes === 1 ? '' : 's') : 'about '.round($minutes / 60).' hours';
+        $last = $number >= $of ? ' This is the last follow-up for now, so make it a warm goodbye that leaves the door open.' : '';
+
+        return "[Note from the system, not from the customer. The customer has been quiet for {$quiet} and has not filled in the form yet. "
+            ."Write follow-up message {$number} of {$of} to win them back: one or two short sentences, in your usual tone, that make them want to reply or fill in the form. "
+            .'Be pushy and makulit, the charming way: lively, mambola, do not give up on them, but never rude, and never scold them for not replying. '
+            .'Take a different angle from every message you already sent in this chat (a benefit, the artistas, how many packs were sold, a playful line, a question about their store), and do not repeat yourself. '
+            .'Call send_form if the form button would help now'.(BotPicture::exists() ? ', and send_pictures if a picture fits' : '').'. '
+            .'If the customer already said in this chat that they are not interested, or asked you to stop messaging them, call stop_follow_ups and write only "OK": nothing is sent then.'
+            .$last.']';
     }
 
     /** Runs Claude's photo and permit check for Messenger applications that have none yet. */
@@ -467,15 +645,15 @@ class Conversations
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */
     /** @param  list<BotPicture>  $pictures  the owner's pictures that follow the reply */
-    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = []): void
+    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false): bool
     {
         if ($conversation->channel === 'test') {
-            return;
+            return true;
         }
         if ($conversation->channel !== 'manychat') {
             Log::info('Messenger reply not delivered: no connection for this channel', ['conversation' => $conversation->id, 'channel' => $conversation->channel]);
 
-            return;
+            return false;
         }
         try {
             $client = $this->manyChatClient();
@@ -506,14 +684,24 @@ class Conversations
                 $client->sendButton((string) $conversation->external_id, $form['button_text'], $form['button_caption'], $this->formUrlFor($conversation, $conversation->customer_type));
             }
         } catch (RuntimeException $e) {
+            Log::warning('ManyChat could not deliver the reply', ['conversation' => $conversation->id, 'error' => $e->getMessage(), 'follow_up' => $followUp]);
+            if ($followUp) {
+                // Nobody is waiting for a follow-up: no person is called, and this round of follow-ups ends.
+                $conversation->update(['bot_error' => mb_substr('A follow-up message could not be sent. '.$e->getMessage(), 0, 500)]);
+
+                return false;
+            }
             // The reply is saved here but the customer did not get it: a person must step in.
-            Log::warning('ManyChat could not deliver the reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
             $conversation->update([
                 'bot_error' => mb_substr($e->getMessage(), 0, 500),
                 'needs_human' => true,
                 'human_reason' => 'The bot\'s reply could not be sent through ManyChat, so the customer has not received it. Please reply to them yourself.',
             ]);
+
+            return false;
         }
+
+        return true;
     }
 
     private function manyChatClient(): object
@@ -553,13 +741,21 @@ class Conversations
     }
 
     /** One turn of the bot: Claude reads the chat, may use its tools, and writes the reply. */
-    private function reply(MessengerConversation $conversation, bool $formAttached = false): string
+    private function reply(MessengerConversation $conversation, bool $formAttached = false, ?string $note = null): string
     {
         $client = $this->client();
         $cfg = config('messenger_bot.conversation');
-        $messages = $this->history($conversation);
+        $messages = $this->history($conversation, $note === null);
         if ($messages === []) {
             throw new RuntimeException('There is no customer message to answer.');
+        }
+        if ($note !== null) {
+            // A follow-up: nobody wrote, so the note stands where a customer message would.
+            if (end($messages)['role'] === 'user') {
+                $messages[count($messages) - 1]['content'][] = ['type' => 'text', 'text' => $note];
+            } else {
+                $messages[] = ['role' => 'user', 'content' => [['type' => 'text', 'text' => $note]]];
+            }
         }
         $options = ['model' => config('messenger_bot.model'), 'effort' => config('messenger_bot.effort'), 'max_tokens' => config('messenger_bot.max_tokens')];
         // One set of instructions for the whole reply. Claude ties its thinking to the instructions it
@@ -568,7 +764,7 @@ class Conversations
         // as a note after the tool's result instead.
         // The owner's pictures are read once: the list in the instructions and the tool must agree.
         $library = BotPicture::orderBy('id')->get();
-        $tools = self::tools($library->isNotEmpty());
+        $tools = self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'));
         $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
         $state = BotPrompt::state($conversation, $formAttached || $this->formAsked);
 
@@ -616,7 +812,7 @@ class Conversations
      * The chat as Claude messages. Customer = user; the bot's and the staff's replies = assistant
      * (to the customer both are "the Page"). Each picture is numbered so the tools can name it.
      */
-    private function history(MessengerConversation $conversation): array
+    private function history(MessengerConversation $conversation, bool $customerLast = true): array
     {
         $cfg = config('messenger_bot.conversation');
         $rows = $conversation->messages()->get()->slice(-$cfg['history_messages'])->values();
@@ -649,8 +845,9 @@ class Conversations
                 $out[] = ['role' => $role, 'content' => $blocks];
             }
         }
-        // Nothing to answer unless the customer spoke last.
-        return $out !== [] && end($out)['role'] === 'user' ? $out : [];
+
+        // Nothing to answer unless the customer spoke last. (A follow-up is written after the bot's own message.)
+        return $out !== [] && (! $customerLast || end($out)['role'] === 'user') ? $out : [];
     }
 
     /** @return array{0: string, 1: bool} the result text for Claude, and whether it is an error */
@@ -663,6 +860,7 @@ class Conversations
                 'ask_team' => $this->toolAskTeam($conversation, $input),
                 'send_form' => $this->toolSendForm($conversation),
                 'send_pictures' => $this->toolSendPictures($input),
+                'stop_follow_ups' => $this->toolStopFollowUps($conversation),
                 default => throw new RuntimeException("Unknown tool: {$name}"),
             }, false];
         } catch (RuntimeException $e) {
@@ -724,6 +922,14 @@ class Conversations
         return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
     }
 
+    private function toolStopFollowUps(MessengerConversation $conversation): string
+    {
+        $this->followUpsStopped = true;
+        $conversation->update(['follow_ups_stopped' => true, 'follow_up_due_at' => null]);
+
+        return 'No more follow-up messages will go to this customer. You still answer whenever they write. If you are answering a message of theirs now, reply kindly and do not push.';
+    }
+
     private function toolSendPictures(array $input): string
     {
         $asked = $input['pictures'] ?? [];
@@ -763,12 +969,19 @@ class Conversations
             : 'The form button ("'.config('messenger_bot.form.button_caption').'") will be sent right under your reply. Ask the customer to tap it and fill in the form.';
     }
 
-    /** @param  bool  $pictures  whether the owner has added pictures the bot can send */
-    public static function tools(bool $pictures = false): array
+    /**
+     * @param  bool  $pictures  whether the owner has added pictures the bot can send
+     * @param  bool  $followUps  whether the owner has follow-up messages switched on
+     */
+    public static function tools(bool $pictures = false, bool $followUps = false): array
     {
         $string = fn (string $description) => ['type' => 'string', 'description' => $description];
 
-        return array_merge($pictures ? [[
+        return array_merge($followUps ? [[
+            'name' => 'stop_follow_ups',
+            'description' => 'Stop the follow-up messages for this customer. Call it when the customer says they are not interested, asks you to stop messaging them, or is annoyed by your messages. You still answer whenever they write.',
+            'inputSchema' => ['type' => 'object', 'properties' => new \stdClass],
+        ]] : [], $pictures ? [[
             'name' => 'send_pictures',
             'description' => 'Send pictures from the owner\'s list ("Pictures you can send" in your instructions). They go out right after your reply. Use it when a picture fits what the customer asked or what you are telling them. Name the pictures by number.',
             'inputSchema' => ['type' => 'object', 'required' => ['pictures'], 'properties' => [

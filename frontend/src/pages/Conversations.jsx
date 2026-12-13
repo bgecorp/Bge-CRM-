@@ -283,11 +283,18 @@ function Chat({ id, onClose }) {
         </div>
       )}
 
+      {c.follow_ups_stopped && <div className="conv-note muted small">Follow-up messages: stopped, because the customer said they are not interested or asked the bot to stop.</div>}
+      {!c.follow_ups_stopped && c.follow_up_due_at && (
+        <div className="conv-note muted small">
+          Follow-up messages: {c.follow_ups_sent} sent since the customer last wrote. The next one goes out {when(c.follow_up_due_at)} if the customer stays quiet.
+        </div>
+      )}
+
       <div className="transcript conv-transcript">
         {c.messages.length === 0 && <p className="muted small">Type a message as the customer to begin. Try: “Hello, paano mag-apply sa free trial?”</p>}
         {c.messages.map((m) => (
           <div key={m.id} className={`msg conv-${m.sender}`}>
-            <div className="conv-who">{SENDER[m.sender]} · {when(m.created_at)}</div>
+            <div className="conv-who">{SENDER[m.sender]}{m.follow_up ? ' · follow-up' : ''} · {when(m.created_at)}</div>
             {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} label={m.image_label} />}
             {m.image_label && <div className="conv-form-button">Picture sent by the bot: “{m.image_label}”</div>}
             {m.text}

@@ -53,6 +53,14 @@ return [
         'max_bot_replies_per_day' => 300,
     ],
 
+    // Follow-up messages (Settings > Follow-up messages): whether they are on and when they go out
+    // is the owner's, in CrmSettings. Messenger lets a Page write to a customer only within 24 hours
+    // of the customer's last message, so nothing is sent later than this many hours after it.
+    'follow_ups' => [
+        'window_hours' => 23,
+        'timezone' => 'Asia/Manila',
+    ],
+
     // Pictures the bot can send (Settings > Pictures the bot can send). Messenger fetches each one
     // from base_url, so that address must be reachable from the internet.
     'pictures' => [
