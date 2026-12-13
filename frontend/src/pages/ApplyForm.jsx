@@ -51,7 +51,65 @@ async function call(path, body) {
 }
 
 /** What each box still needs, in the customer's words. Empty object = ready to send. */
-function check(form, kind) {
+// A phone's photo is several megabytes. It is made smaller here, on the phone, so sending the form stays quick.
+const PICTURE_SIDE = 1600;
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const address = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, PICTURE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(address);
+      const url = canvas.toDataURL('image/jpeg', 0.8);
+      resolve({ url, media_type: 'image/jpeg', data: url.slice(url.indexOf(',') + 1) });
+    };
+    img.onerror = () => { URL.revokeObjectURL(address); reject(new Error('unreadable')); };
+    img.src = address;
+  });
+}
+
+// One picture to upload: two buttons (the phone's camera, or a picture already on the phone), then the picture itself.
+function PictureField({ label, hint, value, had, error, busy, onPick, onRemove }) {
+  return (
+    <div className={`af-field af-pic ${error ? 'bad' : ''}`}>
+      <span className="af-label">{label}</span>
+      {value ? (
+        <div className="af-pic-chosen">
+          <img src={value.url} alt="" />
+          <div>
+            <strong className="af-pic-ok">✓ Napili na</strong>
+            <button type="button" className="af-pic-change" onClick={onRemove}>Palitan</button>
+          </div>
+        </div>
+      ) : (
+        <div className="af-pic-buttons">
+          {/* Sent with the form an earlier time: it is kept unless they pick another. */}
+          {had && <span className="af-pic-had">✓ May na-upload na po kayo. Pumili lang ulit kung papalitan.</span>}
+          <label className="af-pic-btn">
+            <input type="file" accept="image/*" capture="environment" onChange={onPick} disabled={busy} />
+            <span aria-hidden="true">📷</span> Kumuha ng Picture
+          </label>
+          <label className="af-pic-btn">
+            <input type="file" accept="image/*" onChange={onPick} disabled={busy} />
+            <span aria-hidden="true">🖼️</span> Pumili sa Gallery
+          </label>
+        </div>
+      )}
+      {busy ? <span className="af-hint">Inihahanda ang picture…</span>
+        : error ? <span className="af-error" role="alert">{error}</span>
+          : hint && <span className="af-hint">{hint}</span>}
+    </div>
+  );
+}
+
+function check(form, kind, pictures, had) {
   const e = {};
   if (!/^\S+(\s+\S+)+$/.test(form.owner_name.trim())) e.owner_name = 'Ilagay po ang buong pangalan (pangalan at apelyido).';
   if (!mobile(form.phone)) e.phone = PHONE_HELP;
@@ -67,6 +125,7 @@ function check(form, kind) {
   if (!form.barangay) e.barangay = 'Pumili po ng barangay.';
   if (!form.house.trim()) e.house = 'Ilagay po ang unit, house o lot number, o ang building, subdivision o purok.';
   if (form.landmark.trim().length < 3) e.landmark = 'Ilagay po ang landmark na malapit sa tindahan.';
+  if (!pictures.store_photo && !had.store_photo) e.store_photo = 'Mag-upload po ng picture ng tindahan.';
   return e;
 }
 
@@ -79,6 +138,8 @@ export default function ApplyForm({ token }) {
   const [problem, setProblem] = useState('');
   const touched = useRef(false);
   const [form, setForm] = useState(EMPTY);
+  const [pictures, setPictures] = useState({ store_photo: null, permit: null });
+  const [preparing, setPreparing] = useState(''); // which picture is being made smaller
   const [cities, setCities] = useState(null); // null = not loaded for the chosen province
   const [errors, setErrors] = useState({});
   const [sending, setSending] = useState(false);
@@ -93,14 +154,15 @@ export default function ApplyForm({ token }) {
     const early = window.__applyInfo;
     window.__applyInfo = undefined;
     const fresh = () => call(`/apply/${token}`);
-    const asked = early
+    // (Not named "asked": that is the function above that reads the link, and it is used just below.)
+    const answer = early
       ? early.then((r) => {
         if (r.status === 404 && r.data) throw Object.assign(new Error('not found'), { status: 404 });
         // Anything that is not a clear answer (weak signal, an error page) is simply asked again.
         return r.ok && r.data && typeof r.data.open === 'boolean' ? r.data : fresh();
       }, fresh)
       : fresh();
-    asked
+    answer
       .then((d) => {
         setInfo(d);
         // Earlier answers are put back only if the customer has not started typing.
@@ -144,7 +206,7 @@ export default function ApplyForm({ token }) {
 
   async function submit(e) {
     e.preventDefault();
-    const found = check(form, kind);
+    const found = check(form, kind, pictures, info.pictures || {});
     setErrors(found);
     if (Object.keys(found).length > 0) {
       setFailed('May kulang o mali pa po. Pakitingnan ang mga naka-pula.');
@@ -156,7 +218,7 @@ export default function ApplyForm({ token }) {
     try {
       await call(`/apply/${token}`, kind === 'agent'
         ? { customer_type: 'agent', owner_name: form.owner_name, company: form.company, phone: form.phone, area: form.area }
-        : { ...form, customer_type: kind });
+        : { ...form, customer_type: kind, ...Object.fromEntries(Object.entries(pictures).filter(([, p]) => p).map(([k, p]) => [k, { media_type: p.media_type, data: p.data }])) });
       setDone(true);
       top.current?.scrollIntoView();
     } catch (err) {
@@ -169,6 +231,29 @@ export default function ApplyForm({ token }) {
   }
 
   const barangays = cities?.find((c) => c.name === form.city)?.barangays || [];
+  const pick = (key) => async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ''; // so the same picture can be picked again after "Palitan"
+    if (!file) return;
+    touched.current = true;
+    setPreparing(key);
+    try {
+      const picture = await shrink(file);
+      setPictures((old) => ({ ...old, [key]: picture }));
+      setErrors((old) => ({ ...old, [key]: undefined }));
+      setFailed('');
+    } catch {
+      setErrors((old) => ({ ...old, [key]: 'Hindi po mabasa ang picture na ito. Pakisubukan ang iba.' }));
+    } finally {
+      setPreparing('');
+    }
+  };
+  const picture = (key, label, hint) => (
+    <PictureField
+      label={label} hint={hint} value={pictures[key]} had={Boolean(info.pictures && info.pictures[key])} error={errors[key]} busy={preparing === key}
+      onPick={pick(key)} onRemove={() => setPictures((old) => ({ ...old, [key]: null }))}
+    />
+  );
   const field = (key, label, input, hint) => (
     <label className={`af-field ${errors[key] ? 'bad' : ''}`}>
       <span className="af-label">{label}</span>
@@ -257,6 +342,10 @@ export default function ApplyForm({ token }) {
           </select>
         ))}
         {field('landmark', 'Landmark', <input value={form.landmark} onInput={set('landmark')} maxLength={200} />, 'Halimbawa: tapat ng chapel, katabi ng basketball court')}
+
+        <h2 className="af-section">Picture ng Tindahan at Permit</h2>
+        {picture('store_photo', 'Upload Store Picture', 'Kuha mula sa labas, kita ang buong tindahan.')}
+        {picture('permit', 'Upload Business Permit', 'Pwede po ang expired na permit.')}
 
         {failed && <div className="af-failed" role="alert">{failed}</div>}
         <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>

@@ -45,6 +45,8 @@ class ApplyFormController extends Controller
             'provinces' => $this->places->provinces(),
             // Only what this customer typed into the form before, so they can correct it.
             'filled' => $filled,
+            // Which pictures they already uploaded with the form (they need not upload them again).
+            'pictures' => $this->conversations->formPictures($conversation),
         ]);
     }
 
@@ -100,6 +102,8 @@ class ApplyFormController extends Controller
         if ($phone === null) {
             throw ValidationException::withMessages(['phone' => self::PHONE_HELP]);
         }
+        // The form asks for the store picture itself; a form sent without one is still taken, and the bot asks for it in the chat.
+        $pictures = array_filter(['store_photo' => $this->picture($request, 'store_photo'), 'permit' => $this->picture($request, 'permit')]);
         $place = $this->places->find($data['province'], $data['city'], $data['barangay']);
         if ($place === null) {
             throw ValidationException::withMessages(['barangay' => 'Pumili po ulit ng probinsya, city o municipality, at barangay mula sa listahan.']);
@@ -108,9 +112,35 @@ class ApplyFormController extends Controller
         $this->conversations->formSubmitted($conversation, [
             'store_name' => $data['store_name'], 'store_type' => $data['store_type'], 'owner_name' => $data['owner_name'],
             'phone' => $phone, 'house' => $data['house'], 'street' => $data['street'] ?? '', 'landmark' => $data['landmark'],
-        ] + $place + ['province_code' => $data['province']]);
+        ] + $place + ['province_code' => $data['province']], $pictures);
 
         return $this->answerAfterwards($conversation);
+    }
+
+    /**
+     * A picture uploaded with the form, as {media_type, data (base64)}. What the bytes really are
+     * is what counts, not what the form says they are.
+     *
+     * @return array{media_type: string, data: string}|null
+     */
+    private function picture(Request $request, string $key): ?array
+    {
+        $value = $request->input($key);
+        if ($value === null || $value === '' || $value === []) {
+            return null;
+        }
+        $data = is_array($value) ? ($value['data'] ?? null) : null;
+        if (is_string($data) && strlen($data) > config('messenger_bot.photo_check.max_image_chars')) {
+            throw ValidationException::withMessages([$key => 'Masyado pong malaki ang picture na ito. Pakisubukan ang iba.']);
+        }
+        $bytes = is_string($data) ? base64_decode($data, true) : false;
+        $info = $bytes ? @getimagesizefromstring($bytes) : false;
+        $type = $info ? (['image/jpeg' => 'image/jpeg', 'image/png' => 'image/png', 'image/webp' => 'image/webp'][$info['mime']] ?? null) : null;
+        if (! $type) {
+            throw ValidationException::withMessages([$key => 'Hindi po mabasa ang picture na ito. Pakisubukan ang iba.']);
+        }
+
+        return ['media_type' => $type, 'data' => base64_encode($bytes)];
     }
 
     /** The shorter form for an agent of a distributor: no store, no address lists. */

@@ -28,6 +28,9 @@ class Conversations
 
     private const DETAIL_KEYS = ['store_name', 'owner_name', 'phone', 'address'];
 
+    // Where the numbers of the pictures uploaded with the form are kept, inside the chat's saved details.
+    public const FORM_PICTURES = ['store_photo' => 'form_store_picture', 'permit' => 'form_permit_picture'];
+
     /** Who the customer says they are, and how the team reads it. */
     public const CUSTOMER_TYPES = ['sari_sari' => 'Sari-sari store owner', 'grocery' => 'Grocery store owner', 'agent' => 'Distributor agent'];
 
@@ -309,32 +312,103 @@ class Conversations
     }
 
     /**
-     * The customer sent the form. The details are saved, an application still waiting for the
-     * team is brought up to date, and the bot is told, so it can ask for what comes next.
+     * The customer sent the form. The details are saved and the bot is told, so it can ask for what
+     * is still missing. Pictures uploaded with the form (the store, the business permit) go into the
+     * chat as the customer's own pictures, and the application is sent to the team straight away:
+     * no reply from the bot is needed for it to reach Applications.
      *
      * @param  array{store_name: string, store_type: string, owner_name: string, phone: string, province: string, city: string, barangay: string, house: string, street: string, landmark: string}  $form
+     * @param  array{store_photo?: array{media_type: string, data: string}, permit?: array{media_type: string, data: string}}  $pictures
      */
-    public function formSubmitted(MessengerConversation $conversation, array $form): void
+    public function formSubmitted(MessengerConversation $conversation, array $form, array $pictures = []): void
     {
         // One line the way an address is written: house, street, barangay, city, province, then the landmark.
         $form['address'] = implode(', ', array_filter([
             $form['house'] ?? '', $form['street'] ?? '', "Brgy. {$form['barangay']}", $form['city'], $form['province'],
         ]))." (Landmark: {$form['landmark']})";
+        $details = array_merge($conversation->details ?? [], $form);
         $conversation->update([
-            'details' => array_merge($conversation->details ?? [], $form), 'form_submitted_at' => now(),
+            'details' => $details, 'form_submitted_at' => now(),
             'customer_type' => self::customerTypeOf($form['store_type']) ?? $conversation->customer_type,
         ]);
 
+        $said = fn (string $key) => isset($pictures[$key]) ? 'uploaded with this form (it follows this message)'
+            : (isset($details[self::FORM_PICTURES[$key]]) ? 'uploaded with the form earlier' : 'not uploaded');
+        $type = PhotoCheck::LABELS[$form['store_type']] ?? $form['store_type'];
+        $this->customerMessage($conversation, "[The customer filled in the application form]\nStore: {$form['store_name']}\nType of store: {$type}\nFull name: {$form['owner_name']}\nContact number: {$form['phone']}\nAddress: {$form['address']}\nPicture of the store: {$said('store_photo')}\nPicture of the business permit: {$said('permit')}");
+
+        foreach (['store_photo' => 'picture of the store', 'permit' => 'picture of the business permit'] as $key => $what) {
+            if (isset($pictures[$key])) {
+                $details[self::FORM_PICTURES[$key]] = $this->store($conversation, 'customer', "[Uploaded with the application form: {$what}]", $pictures[$key])->id;
+            }
+        }
+        $conversation->update(['details' => $details]);
+
         $application = $conversation->application;
-        if ($application && $application->status === 'new') {
+        if ($application && $application->status !== 'new') {
+            return; // Decided by the team (the form is closed by then anyway).
+        }
+        // New pictures make a new application. What the form did not bring is kept from the one still waiting.
+        $kept = fn (string $kind) => $application
+            ? $application->files->where('kind', $kind)->map(fn ($f) => ['media_type' => $f->media_type, 'data' => base64_encode(Storage::disk('local')->get($f->path))])->values()->all()
+            : [];
+        $storePicture = $this->pictureOf($conversation, $details[self::FORM_PICTURES['store_photo']] ?? null);
+        $photos = $storePicture ? [$storePicture] : $kept('store_photo');
+        if ($pictures !== [] && $photos !== []) {
+            $permit = $this->pictureOf($conversation, $details[self::FORM_PICTURES['permit']] ?? null) ?? ($kept('permit')[0] ?? null);
+            $this->sendApplication($conversation, $photos, $permit);
+        } elseif ($application) {
             $application->update([
                 'store_name' => $form['store_name'], 'owner_name' => $form['owner_name'], 'phone' => $form['phone'],
                 'address' => $form['address'], 'stated_category' => $form['store_type'],
             ]);
         }
+    }
 
-        $type = PhotoCheck::LABELS[$form['store_type']] ?? $form['store_type'];
-        $this->customerMessage($conversation, "[The customer filled in the application form]\nStore: {$form['store_name']}\nType of store: {$type}\nFull name: {$form['owner_name']}\nContact number: {$form['phone']}\nAddress: {$form['address']}");
+    /** Whether the customer uploaded each picture with the form (now or an earlier time). */
+    public function formPictures(MessengerConversation $conversation): array
+    {
+        $details = $conversation->details ?? [];
+
+        return array_map(fn (string $key) => $this->pictureOf($conversation, $details[$key] ?? null) !== null, self::FORM_PICTURES);
+    }
+
+    /** One of this customer's own pictures, by the number of its message. */
+    private function pictureOf(MessengerConversation $conversation, mixed $id): ?array
+    {
+        $row = is_numeric($id) ? $conversation->messages()->where('sender', 'customer')->whereNotNull('image_path')->find((int) $id) : null;
+        if (! $row || ! Storage::disk('local')->exists($row->image_path)) {
+            return null;
+        }
+
+        return ['media_type' => $row->image_media_type, 'data' => base64_encode(Storage::disk('local')->get($row->image_path))];
+    }
+
+    /**
+     * Puts the application in front of the team. One still waiting for a decision is replaced.
+     *
+     * @param  array<int, array{media_type: string, data: string}>  $photos
+     */
+    private function sendApplication(MessengerConversation $conversation, array $photos, ?array $permit): StoreApplication
+    {
+        $details = $conversation->details ?? [];
+        if ($conversation->application) {
+            $this->applications->delete($conversation->application);
+            $conversation->unsetRelation('application');
+        }
+        $application = $this->applications->create([
+            'store_name' => $details['store_name'],
+            'owner_name' => $details['owner_name'] ?? $conversation->customer_name,
+            'phone' => $details['phone'] ?? null,
+            'address' => $details['address'] ?? null,
+            'messenger_url' => $conversation->chat_url,
+            'stated_category' => in_array($details['store_type'] ?? null, Store::CATEGORIES, true) ? $details['store_type'] : null,
+            'external_id' => "conversation:{$conversation->id}",
+            'notes' => "From Messenger conversation #{$conversation->id}.",
+        ], $photos, $permit, 'messenger');
+        $conversation->update(['store_application_id' => $application->id]);
+
+        return $application;
     }
 
     /**
@@ -590,32 +664,10 @@ class Conversations
             return 'This customer\'s application was already decided by the team. Do not submit again; say the team will follow up.';
         }
 
-        $load = function (int $id) use ($conversation) {
-            $row = $conversation->messages()->where('sender', 'customer')->whereNotNull('image_path')->find($id);
-            if (! $row || ! Storage::disk('local')->exists($row->image_path)) {
-                throw new RuntimeException("Picture #{$id} is not one of this customer's pictures.");
-            }
-
-            return ['media_type' => $row->image_media_type, 'data' => base64_encode(Storage::disk('local')->get($row->image_path))];
-        };
+        $load = fn (int $id) => $this->pictureOf($conversation, $id) ?? throw new RuntimeException("Picture #{$id} is not one of this customer's pictures.");
         $photos = array_map($load, $photoIds);
         $permit = $permitId ? $load($permitId) : null;
-
-        // Sending again replaces the earlier, still undecided application.
-        if ($existing) {
-            $this->applications->delete($existing);
-        }
-        $application = $this->applications->create([
-            'store_name' => $details['store_name'],
-            'owner_name' => $details['owner_name'] ?? $conversation->customer_name,
-            'phone' => $details['phone'] ?? null,
-            'address' => $details['address'] ?? null,
-            'messenger_url' => $conversation->chat_url,
-            'stated_category' => in_array($details['store_type'] ?? null, Store::CATEGORIES, true) ? $details['store_type'] : null,
-            'external_id' => "conversation:{$conversation->id}",
-            'notes' => "From Messenger conversation #{$conversation->id}.",
-        ], $photos, $permit, 'messenger');
-        $conversation->update(['store_application_id' => $application->id]);
+        $this->sendApplication($conversation, $photos, $permit);
 
         return 'The application is saved for the team to review'.($permit ? '.' : ' (no permit yet; the customer may still send one, then submit again).')
             .' Tell the customer it was received and that the team will review it. Do not say it is approved.';

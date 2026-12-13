@@ -459,6 +459,79 @@ class ApplyFormTest extends TestCase
         $this->assertNull($chat->answer_due_at);
     }
 
+    /** A small real picture, the way the form sends one. */
+    private function picture(int $shade = 120): array
+    {
+        $image = imagecreatetruecolor(40, 30);
+        imagefill($image, 0, 0, imagecolorallocate($image, $shade, $shade, $shade));
+        ob_start();
+        imagejpeg($image);
+
+        return ['media_type' => 'image/jpeg', 'data' => base64_encode(ob_get_clean())];
+    }
+
+    public function test_pictures_uploaded_with_the_form_reach_the_chat_and_the_team_without_the_bot(): void
+    {
+        $manychat = $this->fakeManyChat();
+        $claude = $this->fakeClaude(['Hello po!', 'Salamat po! Natanggap na po.', 'Na-update na po.', 'Salamat po sa permit.']);
+        $path = $this->chatWithForm($manychat);
+        $this->getJson($path)->assertOk()->assertJsonPath('pictures', ['store_photo' => false, 'permit' => false]);
+
+        // The store picture only: the application goes to the team at once, with no permit yet.
+        $this->submit($path, ['store_photo' => $this->picture()])->assertOk();
+        $chat = MessengerConversation::sole();
+        $messages = $chat->messages()->get();
+        $this->assertStringContainsString("Picture of the store: uploaded with this form (it follows this message)\nPicture of the business permit: not uploaded", $messages[2]->text);
+        $this->assertSame('[Uploaded with the application form: picture of the store]', $messages[3]->text);
+        $this->assertSame('customer', $messages[3]->sender);
+        Storage::disk('local')->assertExists($messages[3]->image_path);
+        $this->assertSame($messages[3]->id, $chat->details['form_store_picture']);
+
+        $application = StoreApplication::sole();
+        $this->assertSame(['messenger', 'new', 'Nena Store', '09171234567'], [$application->source, $application->status, $application->store_name, $application->phone]);
+        $this->assertSame(['store_photo'], $application->files->pluck('kind')->all());
+        $this->assertSame($application->id, $chat->store_application_id);
+        // The bot was shown the picture and told the application is in, and that the permit is still missing.
+        // (The photo check that runs afterwards also calls Claude, so the bot's own call is picked out.)
+        $prompt = collect($claude->calls)->pluck('system')->last(fn ($system) => str_contains($system, '# This conversation'));
+        $this->assertStringContainsString('- Application: sent, waiting for the team to review. It has no permit picture yet', $prompt);
+        $this->assertStringNotContainsString('form_store_picture', $prompt);
+        $this->getJson($path)->assertOk()->assertJsonPath('pictures', ['store_photo' => true, 'permit' => false])
+            ->assertJsonMissingPath('filled.form_store_picture');
+
+        // A corrected form without new pictures keeps the application and its picture.
+        $this->submit($path, ['phone' => '09181234567'])->assertOk();
+        $this->assertSame([$application->id, '09181234567'], [StoreApplication::sole()->id, StoreApplication::sole()->phone]);
+        $this->assertStringContainsString('Picture of the store: uploaded with the form earlier', $chat->messages()->get()->where('sender', 'customer')->last()->text);
+
+        // The permit alone, later: the application is sent again with both pictures.
+        $this->submit($path, ['phone' => '09181234567', 'permit' => $this->picture(200)])->assertOk();
+        $again = StoreApplication::sole();
+        $this->assertNotSame($application->id, $again->id);
+        $this->assertSame(['store_photo', 'permit'], $again->files->pluck('kind')->all());
+        $this->assertSame('09181234567', $again->phone);
+        $this->assertSame($again->id, $chat->fresh()->store_application_id);
+        $this->getJson($path)->assertOk()->assertJsonPath('pictures', ['store_photo' => true, 'permit' => true]);
+    }
+
+    public function test_a_file_that_is_not_a_picture_is_refused_and_a_form_without_pictures_still_goes_through(): void
+    {
+        $manychat = $this->fakeManyChat();
+        $this->fakeClaude(['Hello po!', 'Salamat po!']);
+        $path = $this->chatWithForm($manychat);
+
+        $this->submit($path, ['store_photo' => ['media_type' => 'image/jpeg', 'data' => base64_encode('<?php echo 1;')]])->assertStatus(422)
+            ->assertJsonPath('errors.store_photo.0', 'Hindi po mabasa ang picture na ito. Pakisubukan ang iba.');
+        $this->submit($path, ['store_photo' => $this->picture(), 'permit' => 'not a picture'])->assertStatus(422)->assertJsonValidationErrors('permit');
+        $this->assertNull(MessengerConversation::sole()->form_submitted_at);
+        $this->assertSame(0, StoreApplication::count());
+
+        // An older copy of the form has no upload boxes: it is still accepted, and the bot asks for the pictures.
+        $this->submit($path)->assertOk();
+        $this->assertSame(0, StoreApplication::count());
+        $this->assertStringContainsString("Picture of the store: not uploaded\nPicture of the business permit: not uploaded", MessengerConversation::sole()->messages[2]->text);
+    }
+
     public function test_a_store_with_no_street_name_can_leave_it_empty(): void
     {
         $manychat = $this->fakeManyChat();

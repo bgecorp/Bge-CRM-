@@ -212,7 +212,7 @@ class MessengerBotTest extends TestCase
         $chats = app(Conversations::class);
         $owner = $chats->start('test', null, 'Nena Cruz');
         $prompt = BotPrompt::live(config('messenger_bot.draft'), $owner);
-        $this->assertStringContainsString('ask for the two things still needed: a picture of the store, and a picture of the business permit. Say that an expired permit will do.', $prompt);
+        $this->assertStringContainsString('ask only for what is still missing: the picture of the store, the picture of the business permit, or both together. Say that an expired permit will do.', $prompt);
         // Before the form there is nothing to remind about yet.
         $this->assertStringContainsString("- Application: not sent to the team yet\n", $prompt."\n");
 

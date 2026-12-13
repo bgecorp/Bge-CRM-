@@ -37,3 +37,17 @@ body { margin: 0; }
 .af-done h2 { margin: 12px 0 6px; color: var(--navy); }
 .af-done p { margin: 0 0 8px; }
 .af-check { width: 60px; height: 60px; margin: 0 auto; border-radius: 50%; background: var(--ok-bg); color: var(--ok); font-size: 32px; line-height: 60px; font-weight: 700; }
+
+/* The two pictures to upload: big tap targets side by side, then the chosen picture. */
+.af-pic-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.af-pic-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 84px; padding: 10px 4px; text-align: center; font-weight: 600; font-size: 14px; white-space: nowrap; color: var(--navy); background: var(--blue-soft); border: 1.5px dashed #9db4e6; border-radius: var(--radius); cursor: pointer; }
+.af-pic-btn span { font-size: 26px; line-height: 1; }
+.af-pic-btn:active { background: #d9e6fd; }
+.af-pic-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.af-field .af-pic-btn input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; }
+.af-field.bad .af-pic-btn { border-color: var(--danger); background: var(--danger-bg); }
+.af-pic-chosen { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.af-pic-chosen img { width: 112px; height: 84px; object-fit: cover; border-radius: 6px; background: var(--bg); }
+.af-pic-ok { display: block; color: var(--ok); margin-bottom: 8px; }
+.af-pic-change { min-height: 40px; padding: 6px 16px; font: inherit; font-size: 15px; font-weight: 600; color: var(--navy); background: #fff; border: 1px solid var(--border-strong); border-radius: var(--radius); cursor: pointer; }
+.af-pic-had { grid-column: 1 / -1; padding: 8px 10px; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); font-weight: 600; font-size: 14px; }
