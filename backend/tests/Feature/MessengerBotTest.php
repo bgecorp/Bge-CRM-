@@ -210,7 +210,10 @@ class MessengerBotTest extends TestCase
     {
         $prompt = BotPrompt::build($this->instructions(['never_say' => 'No health claims.']));
 
-        $this->assertStringStartsWith('You are the Messenger assistant of BGE Corporation', $prompt);
+        $this->assertStringStartsWith('You are the Messenger assistant of LongLife Corn Coffee', $prompt);
+        // The owner's rule: the company's name is never given to a customer.
+        $this->assertStringContainsString('Never name the company behind LongLife', $prompt);
+        $this->assertStringNotContainsString('BGE', implode("\n", config('messenger_bot.draft')));
         $this->assertStringContainsString("## Never say or do\n\nNo health claims.", $prompt);
         $this->assertStringNotContainsString('## Tone and language', $prompt);
         $this->assertLessThan(strpos($prompt, 'No health claims.'), strpos($prompt, 'Fixed rules.'));

@@ -164,7 +164,7 @@ class Conversations
         $offerForm = $this->formDue($conversation);
         $this->formAsked = false;
         try {
-            $reply = $this->reply($conversation, $offerForm);
+            $reply = self::withoutCompanyName($this->reply($conversation, $offerForm));
         } catch (RuntimeException $e) {
             Log::warning('Messenger bot could not reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
             $error = mb_substr($e->getMessage(), 0, 500);
@@ -253,6 +253,15 @@ class Conversations
     {
         Storage::disk('local')->deleteDirectory("conversations/{$conversation->id}");
         $conversation->delete();
+    }
+
+    /**
+     * The owner's rule: customers never see the company's name, only LongLife. The bot is told so;
+     * this makes sure of it, whatever the bot wrote. (Web addresses and order numbers are left alone.)
+     */
+    public static function withoutCompanyName(string $text): string
+    {
+        return preg_replace('/\bBGE(?:\s+Corp(?:oration|\.)?)?(?![\w-])/iu', 'LongLife', $text) ?? $text;
     }
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */

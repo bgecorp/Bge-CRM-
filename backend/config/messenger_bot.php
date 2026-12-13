@@ -95,7 +95,7 @@ AFTER THE TRIAL (reorders):
 TXT,
         'faqs' => <<<'TXT'
 Q: Who are you? / Sino kayo?
-A: BGE Corporation, a distributor of beverages (barley, coffee) since 2018. Head office in Oroquieta City, Misamis Occidental, with a branch and warehouse in Diliman, Quezon City.
+A: The LongLife Corn Coffee team. We have been distributing beverages since 2018. Head office in Oroquieta City, Misamis Occidental, with a branch and warehouse in Diliman, Quezon City.
 
 Q: How long is delivery? / Gaano katagal ang delivery?
 A: [FILL IN]

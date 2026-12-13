@@ -193,7 +193,7 @@ export default function ApplyForm({ token }) {
 
         {failed && <div className="af-failed" role="alert">{failed}</div>}
         <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>
-        <p className="af-privacy">Gagamitin lang po ng BGE Corporation ang detalyeng ito para sa application ninyo. <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
+        <p className="af-privacy">Gagamitin lang po namin ang detalyeng ito para sa application ninyo. <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
       </form>
     );
   }

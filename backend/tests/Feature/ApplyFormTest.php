@@ -109,6 +109,17 @@ class ApplyFormTest extends TestCase
         return $response;
     }
 
+    public function test_the_company_name_never_reaches_a_customer(): void
+    {
+        $this->fakeClaude(['Kami po ang BGE Corporation. Salamat po sa BGE! Form: https://bgecorpsales.com/apply/abc']);
+        $manychat = $this->fakeManyChat();
+
+        $this->customerSays('Sino po kayo?');
+        $sent = 'Kami po ang LongLife. Salamat po sa LongLife! Form: https://bgecorpsales.com/apply/abc';
+        $this->assertSame([$sent], $manychat->sent);
+        $this->assertSame($sent, MessengerConversation::sole()->messages->last()->text);
+    }
+
     public function test_the_first_reply_to_a_customer_carries_the_form_button_and_later_replies_do_not(): void
     {
         $claude = $this->fakeClaude(['Hello po! Pakisagutan po ang form.', 'Opo, libre po.']);
