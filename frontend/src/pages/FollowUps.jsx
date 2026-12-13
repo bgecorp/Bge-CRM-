@@ -20,7 +20,7 @@ export default function FollowUps() {
   const [pasting, setPasting] = useState(null);
   const [copied, setCopied] = useState(null);
 
-  // The ready check-in message goes on the clipboard: ManyChat's box cannot be filled in from here.
+  // The ready check-in message goes on the clipboard: the chat box in Business Suite or ManyChat cannot be filled in from here.
   function copy(text, id) {
     const done = () => setCopied(id);
     // Older browsers, and pages the browser will not let use the clipboard directly.
@@ -82,9 +82,18 @@ export default function FollowUps() {
               </tr>
             </thead>
             <tbody>
-              {data.items.map((f) => (
+              {data.items.map((f) => {
+                const checkIn = f.type === 'trial_check_in' && bucket !== 'completed';
+                // A reply typed in ManyChat's Live Chat pauses the bot for that customer; one typed in Business Suite
+                // does not. So a check-in opens the Business Suite inbox, and ManyChat is the backup.
+                const viaInbox = checkIn && data.inbox_url && f.messenger_reply_until;
+                const chatUrl = viaInbox ? data.inbox_url : f.store.messenger_url;
+                const chatTitle = viaInbox
+                  ? `Open the Business Suite inbox${f.messenger_name ? `, then search for “${f.messenger_name}”` : ''}`
+                  : f.store.messenger_url?.includes('manychat.com') ? 'Open this customer’s chat in ManyChat' : 'Open this customer’s chat';
+                return (
                 <Fragment key={f.id}>
-                <tr className={f.type === 'trial_check_in' && bucket !== 'completed' ? 'has-detail' : undefined}>
+                <tr className={checkIn ? 'has-detail' : undefined}>
                   <td>
                     {bucket === 'completed' ? date(f.completed_at) : f.due_date ? date(f.due_date) : null}
                     {bucket !== 'completed' && f.due_date && <div className={`small ${f.days_until_due < 0 ? 'text-danger' : 'muted'}`}>{dueLabel(f.days_until_due)}</div>}
@@ -92,7 +101,7 @@ export default function FollowUps() {
                   </td>
                   <td className="keep">
                     {f.store.messenger_url ? (
-                      <a href={f.store.messenger_url} target="_blank" rel="noopener noreferrer" onClick={() => { if (f.ready_message && bucket !== 'completed') copy(f.ready_message, f.id); }} title={f.store.messenger_url.includes('manychat.com') ? 'Open this customer’s chat in ManyChat' : 'Open this customer’s chat'}>
+                      <a href={chatUrl} target="_blank" rel="noopener noreferrer" onClick={() => { if (f.ready_message && bucket !== 'completed') copy(f.ready_message, f.id); }} title={chatTitle}>
                         {f.store.name} <span className="fb-mark">Chat</span>
                       </a>
                     ) : f.store.facebook_url ? (
@@ -130,15 +139,16 @@ export default function FollowUps() {
                     <td className="right"><button className="btn btn-small" onClick={() => setCompleting(f)}>Record response</button></td>
                   )}
                 </tr>
-                {f.type === 'trial_check_in' && bucket !== 'completed' && (
+                {checkIn && (
                   <tr className="detail-row">
                     <td colSpan="8">
-                      <MessengerWindow until={f.messenger_reply_until} name={f.messenger_name} inboxUrl={data.inbox_url} staffAt={f.messenger_staff_at} onPaste={() => setPasting(f)} message={f.ready_message} copied={copied === f.id} onCopy={() => copy(f.ready_message, f.id)} />
+                      <MessengerWindow until={f.messenger_reply_until} name={f.messenger_name} inboxUrl={data.inbox_url} manyChatUrl={f.store.messenger_url?.includes('manychat.com') ? f.store.messenger_url : null} staffAt={f.messenger_staff_at} onPaste={() => setPasting(f)} message={f.ready_message} copied={copied === f.id} onCopy={() => copy(f.ready_message, f.id)} />
                     </td>
                   </tr>
                 )}
                 </Fragment>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -206,20 +216,25 @@ function FollowUpStatus({ days }) {
 }
 
 /** A free-trial check-in is sent by a person in Messenger, which allows it for 7 days after the customer's last message. */
-function MessengerWindow({ until, name, inboxUrl, staffAt, onPaste, message, copied, onCopy }) {
+function MessengerWindow({ until, name, inboxUrl, manyChatUrl, staffAt, onPaste, message, copied, onCopy }) {
   if (!until) return <div className="muted small">No Messenger chat is linked to this customer: text or call them.</div>;
-  // "Chat" opens this customer in ManyChat's Live Chat, where a person may send for the same 7 days. Business Suite
-  // cannot be opened on one customer by a link, so it opens on the inbox and the name is searched there.
-  const inbox = inboxUrl
-    ? <> Tap “Chat” beside the store name to message them in ManyChat, or open the <a href={inboxUrl} target="_blank" rel="noopener noreferrer">Business Suite inbox</a>{name ? <> and search for “{name}”</> : null}.</>
-    : <> Tap “Chat” beside the store name to message them in ManyChat.</>;
+  // Two doors, both open to a person for the same 7 days. Business Suite comes first: a reply there leaves the bot
+  // on, so it answers when the customer writes back. It cannot be opened on one customer by a link, so it opens on
+  // the inbox and the name is searched there. ManyChat opens right on the customer, but a reply typed there pauses
+  // its automations for that customer (30 minutes by default), and with them the bot.
   const at = new Date(until);
   const time = (d) => d.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const when = time(at);
+  const open = at > new Date();
+  const search = name ? <>, then search for “{name}”</> : null;
+  const how = inboxUrl
+    ? <> Tap “Chat” beside the store name to open the Business Suite inbox{search}. The bot stays on when you reply there.</>
+    : <> Tap “Chat” beside the store name to message them in ManyChat.</>;
+  const pauseNote = <>Replying in ManyChat switches the bot off for this customer (30 minutes, set in ManyChat). To switch it back on sooner, tap the pause icon at the top of that chat, then “Resume automations”.</>;
   return (
     <>
-      {at > new Date()
-        ? <div className="muted small">Messenger: a person can still message them until {when}.{inbox}</div>
+      {open
+        ? <div className="muted small">Messenger: a person can still message them until {when}.{how}</div>
         : <div className="field-error small">Messenger closed on {when} (7 days after their last message). Text or call them; the chat opens again when they message the Page.</div>}
       {message && (
         <div className="ready-message">
@@ -228,10 +243,17 @@ function MessengerWindow({ until, name, inboxUrl, staffAt, onPaste, message, cop
         </div>
       )}
       <div className="sent-elsewhere">
+        {open && inboxUrl && <a className="btn btn-small btn-primary" href={inboxUrl} target="_blank" rel="noopener noreferrer" onClick={() => { if (message) onCopy(); }}>Open Business Suite</a>}
         {message && <button type="button" className="btn btn-small" onClick={onCopy}>{copied ? 'Copied ✓' : 'Copy message'}</button>}
         <button type="button" className="btn btn-small" onClick={onPaste}>Paste what you sent</button>
         {staffAt && <span className="muted small">Last message from your team saved here: {time(new Date(staffAt))}</span>}
       </div>
+      {open && inboxUrl && manyChatUrl && (
+        <div className="muted small backup-door">
+          Backup: <a href={manyChatUrl} target="_blank" rel="noopener noreferrer" onClick={() => { if (message) onCopy(); }}>open this chat in ManyChat</a>. {pauseNote}
+        </div>
+      )}
+      {open && !inboxUrl && <div className="muted small backup-door">{pauseNote}</div>}
     </>
   );
 }

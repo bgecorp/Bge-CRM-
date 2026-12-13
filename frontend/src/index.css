@@ -717,6 +717,7 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 /* Follow-ups: paste a message that was sent in Business Suite or ManyChat. */
 .sent-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .ready-message { margin-top: 8px; }
+.backup-door { margin-top: 8px; max-width: 760px; }
 .ready-message-text { margin-top: 4px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: #fff; white-space: pre-wrap; font-size: 13px; max-width: 760px; }
 /* The check-in's own strip under its row: Messenger note, ready message, buttons. */
 .table tr.has-detail > td { border-bottom: 0; }
