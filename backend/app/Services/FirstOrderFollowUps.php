@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\FollowUp;
 use App\Models\Store;
 use Carbon\CarbonImmutable;
 
@@ -16,10 +15,13 @@ class FirstOrderFollowUps
 {
     public const TYPE = 'first_order';
 
-    public function __construct(private StockPredictor $predictor, private CrmSettings $settings) {}
+    public function __construct(private StockPredictor $predictor, private CrmSettings $settings, private TrialCheckIns $trialCheckIns) {}
 
     public function sync(Store $store): void
     {
+        // An order also settles the free-trial check-in, which only invites a first order.
+        $this->trialCheckIns->closeIfOrdered($store->id);
+
         $open = $store->followUps()->where('status', 'pending')->where('type', self::TYPE)->get()->keyBy('product_id');
 
         if (! in_array($store->status, ['active', 'prospect'], true)) {

@@ -29,6 +29,7 @@ export const NEXT_ACTION_LABELS = {
 
 export const FOLLOW_UP_TYPE_LABELS = {
   first_order: 'First-order check',
+  trial_check_in: 'Free-trial check-in',
   manual: 'Set by a person',
   // Older automatic follow-ups (no longer created)
   reorder_estimate: 'Automatic (old)',

@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\FollowUp;
 use App\Models\Store;
+use App\Services\MessengerBot\Conversations;
+use App\Services\MessengerBot\ManyChatSettings;
+use App\Services\TrialCheckIns;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -11,7 +14,7 @@ use Illuminate\Validation\Rule;
 /** Follow-ups are set by people only; nothing is scheduled automatically. */
 class FollowUpController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, TrialCheckIns $trialCheckIns, ManyChatSettings $manychat)
     {
         $today = today()->toDateString();
         $base = FollowUp::query()
@@ -32,11 +35,23 @@ class FollowUpController extends Controller
             ->limit(500)
             ->get();
 
+        // A free-trial check-in is sent by a person in Messenger, which allows it only for some days
+        // after the customer's last message: the page shows until when.
+        $reply = $trialCheckIns->messengerReply($items->where('type', TrialCheckIns::TYPE)->pluck('store_id')->unique()->values()->all());
+        $items->where('type', TrialCheckIns::TYPE)->each(function (FollowUp $f) use ($reply, $trialCheckIns) {
+            $f->setAttribute('ready_message', $trialCheckIns->readyMessage($f->store?->name, $f->store?->contact_person));
+            $f->setAttribute('messenger_reply_until', $reply[$f->store_id]['until'] ?? null);
+            $f->setAttribute('messenger_name', $reply[$f->store_id]['name'] ?? null);
+            $f->setAttribute('messenger_staff_at', $reply[$f->store_id]['staff_at'] ?? null);
+        });
+        // The Page's inbox in Meta Business Suite. It opens on the whole inbox: staff search the customer's name.
+        $pageId = $manychat->pageId();
+
         $counts = collect($buckets)
             ->except('completed')
             ->map(fn ($apply) => $apply((clone $base))->count());
 
-        return ['items' => $items, 'counts' => $counts];
+        return ['items' => $items, 'counts' => $counts, 'inbox_url' => $pageId ? "https://business.facebook.com/latest/inbox/all?asset_id={$pageId}" : null];
     }
 
     public function store(Request $request)
@@ -57,6 +72,23 @@ class FollowUpController extends Controller
         ]);
 
         return response()->json($followUp, 201);
+    }
+
+    /**
+     * A message the team sent to this customer somewhere this site cannot see (Meta Business Suite,
+     * ManyChat's Live Chat) is pasted in. Nothing is sent: it is only saved in the customer's chat
+     * here, so the history is complete, the bot knows what was said, and it gives the team their
+     * head start when the customer answers.
+     */
+    public function sentMessage(Request $request, FollowUp $followUp, TrialCheckIns $trialCheckIns, Conversations $conversations)
+    {
+        $data = $request->validate(['text' => ['required', 'string', 'max:2000']]);
+        $conversation = $trialCheckIns->conversationFor($followUp->store_id);
+        abort_if($conversation === null, 422, 'No Messenger chat is linked to this customer.');
+
+        $conversations->staffMessage($conversation, trim($data['text']));
+
+        return ['saved' => true, 'messenger_staff_at' => $conversation->fresh()->last_staff_at?->toIso8601String()];
     }
 
     /**

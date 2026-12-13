@@ -5,6 +5,7 @@ namespace App\Services\MessengerBot;
 use App\Models\Store;
 use App\Models\StoreApplication;
 use App\Models\StoreApplicationFile;
+use App\Services\TrialCheckIns;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -96,6 +97,8 @@ class StoreApplications
                 'status' => 'approved', 'category' => $category, 'review_notes' => $notes,
                 'reviewed_by' => $userId, 'reviewed_at' => now(), 'store_id' => $store->id,
             ]);
+            // The reminder to ask, some days after the form, how the free packs are selling.
+            app(TrialCheckIns::class)->sync($application);
 
             return $application;
         });

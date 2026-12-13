@@ -20,7 +20,7 @@ export default function Settings() {
   );
 }
 
-const RULE_KEYS = ['frequent_max_days', 'moderate_max_days', 'first_order_follow_up_days', 'recent_weighting', 'weighting_half_life_days'];
+const RULE_KEYS = ['frequent_max_days', 'moderate_max_days', 'first_order_follow_up_days', 'trial_check_in_days_luzon', 'trial_check_in_days_vismin', 'trial_check_in_message', 'recent_weighting', 'weighting_half_life_days'];
 
 function ForecastSettings() {
   const { data, reload } = useApi(() => api.get('/settings'), []);
@@ -61,6 +61,17 @@ function ForecastSettings() {
         <Field label="Follow-up after a first order (days)" error={errors.first_order_follow_up_days} hint="A reminder is added this many days after a customer’s first order of a product. It closes itself when they order again.">
           <input type="number" min="1" max="60" value={values.first_order_follow_up_days} onChange={set("first_order_follow_up_days")} />
         </Field>
+        <Field label="Free-trial check-in, Luzon (days after the form)" error={errors.trial_check_in_days_luzon} hint="A reminder to ask how the free packs are selling and invite a first order. A person sends it: Messenger lets your team reply for 7 days after the customer’s last message.">
+          <input type="number" min="1" max="60" value={values.trial_check_in_days_luzon} onChange={set("trial_check_in_days_luzon")} />
+        </Field>
+        <Field label="Free-trial check-in, Visayas and Mindanao (days after the form)" error={errors.trial_check_in_days_vismin} hint="Its own number, in case you want to give delivery there more time. Past day 7, Messenger is usually closed for the customer.">
+          <input type="number" min="1" max="60" value={values.trial_check_in_days_vismin} onChange={set("trial_check_in_days_vismin")} />
+        </Field>
+        <div className="span-2">
+          <Field label="Free-trial check-in: the ready message your staff copy" error={errors.trial_check_in_message} hint="Shown on the reminder with a Copy button. {store} becomes the store’s name and {name} the owner’s name. Your staff can still change it before sending.">
+            <textarea rows="4" maxLength="1000" value={values.trial_check_in_message} onChange={set("trial_check_in_message", String)} />
+          </Field>
+        </div>
         <label className="field checkbox">
           <span><input type="checkbox" checked={values.recent_weighting} onChange={set("recent_weighting")} /> Give more weight to recent orders</span>
           <span className="field-hint">Useful when order sizes or timing change a lot.</span>

@@ -50,3 +50,11 @@ Artisan::command('messenger:tick {--once : Look once and stop}', function (App\S
 })->purpose('Answer waiting Messenger chats and check new applications');
 
 Schedule::command('messenger:tick')->everyMinute()->withoutOverlapping(3);
+
+// Free-trial check-ins: every approved application gets its reminder on the Follow-ups page.
+// Approving makes it at once; this catches the ones approved before the reminder existed.
+Artisan::command('crm:trial-check-ins', function (App\Services\TrialCheckIns $checkIns) {
+    $this->info("Looked at {$checkIns->syncRecent()} approved application(s).");
+})->purpose('Make the free-trial check-in reminders for approved applications');
+
+Schedule::command('crm:trial-check-ins')->hourly()->withoutOverlapping(10);

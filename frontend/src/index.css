@@ -713,3 +713,20 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 .manychat-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; margin-top: .5rem; }
 .manychat-row .field { flex: 1 1 18rem; margin: 0; }
 .manychat-url { padding: .4rem .6rem; background: var(--surface-2, #f4f5f7); border-radius: 6px; word-break: break-all; }
+
+/* Follow-ups: paste a message that was sent in Business Suite or ManyChat. */
+.sent-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.ready-message { margin-top: 8px; }
+.ready-message-text { margin-top: 4px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: #fff; white-space: pre-wrap; font-size: 13px; max-width: 760px; }
+/* The check-in's own strip under its row: Messenger note, ready message, buttons. */
+.table tr.has-detail > td { border-bottom: 0; }
+.table tr.detail-row > td { padding-top: 0; background: #f8fafc; }
+.table tr.detail-row > td > :first-child { padding-top: 10px; }
+@media (max-width: 700px) {
+  /* On a phone the strip is its own plain card right under the reminder's card: no title style, no Details switch. */
+  .table:not(.md-table) tr.detail-row { margin-top: -4px; background: #f8fafc; }
+  .table:not(.md-table) tr.detail-row > td:first-child { padding: 10px 0; font-size: 13px; font-weight: 400; cursor: default; background: transparent; }
+  .table:not(.md-table) tr.detail-row > td > :first-child { padding-top: 0; }
+  table[data-collapse] > tbody > tr.detail-row > td:first-child::after { display: none; }
+  .ready-message-text { font-weight: 400; }
+}

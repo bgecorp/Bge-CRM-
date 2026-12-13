@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs } from '../api.js';
 import { Badge, Empty, Field, Loading, Modal, PageHeader, Panel, useApi } from '../components.jsx';
@@ -17,6 +17,27 @@ export default function FollowUps() {
   const [repId, setRepId] = useState('');
   const [completing, setCompleting] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [pasting, setPasting] = useState(null);
+  const [copied, setCopied] = useState(null);
+
+  // The ready check-in message goes on the clipboard: ManyChat's box cannot be filled in from here.
+  function copy(text, id) {
+    const done = () => setCopied(id);
+    // Older browsers, and pages the browser will not let use the clipboard directly.
+    const oldWay = () => {
+      const box = document.createElement('textarea');
+      box.value = text;
+      box.style.position = 'fixed';
+      box.style.opacity = '0';
+      document.body.appendChild(box);
+      box.select();
+      const ok = document.execCommand('copy');
+      box.remove();
+      setCopied(ok ? id : null);
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, oldWay);
+    else oldWay();
+  }
 
   const params = qs({ bucket, sales_rep_id: repId });
   const { data, error, loading, reload } = useApi(() => api.get('/follow-ups' + params), [params]);
@@ -24,7 +45,7 @@ export default function FollowUps() {
 
   return (
     <>
-      <PageHeader title="Follow-ups" subtitle="Your reminders. One is added automatically a few days after a customer’s first order (5 by default, set in Settings).">
+      <PageHeader title="Follow-ups" subtitle="Your reminders. One is added automatically a few days after a customer’s first order, and one some days after an approved free-trial form, to ask how the free packs are selling (the days are in Settings).">
         <button className="btn btn-primary" onClick={() => setCreating(true)}>New follow-up</button>
       </PageHeader>
 
@@ -62,7 +83,8 @@ export default function FollowUps() {
             </thead>
             <tbody>
               {data.items.map((f) => (
-                <tr key={f.id}>
+                <Fragment key={f.id}>
+                <tr className={f.type === 'trial_check_in' && bucket !== 'completed' ? 'has-detail' : undefined}>
                   <td>
                     {bucket === 'completed' ? date(f.completed_at) : f.due_date ? date(f.due_date) : null}
                     {bucket !== 'completed' && f.due_date && <div className={`small ${f.days_until_due < 0 ? 'text-danger' : 'muted'}`}>{dueLabel(f.days_until_due)}</div>}
@@ -70,7 +92,7 @@ export default function FollowUps() {
                   </td>
                   <td className="keep">
                     {f.store.messenger_url ? (
-                      <a href={f.store.messenger_url} target="_blank" rel="noopener noreferrer" title="Open chat in Business Suite">
+                      <a href={f.store.messenger_url} target="_blank" rel="noopener noreferrer" onClick={() => { if (f.ready_message && bucket !== 'completed') copy(f.ready_message, f.id); }} title={f.store.messenger_url.includes('manychat.com') ? 'Open this customer’s chat in ManyChat' : 'Open this customer’s chat'}>
                         {f.store.name} <span className="fb-mark">Chat</span>
                       </a>
                     ) : f.store.facebook_url ? (
@@ -108,6 +130,14 @@ export default function FollowUps() {
                     <td className="right"><button className="btn btn-small" onClick={() => setCompleting(f)}>Record response</button></td>
                   )}
                 </tr>
+                {f.type === 'trial_check_in' && bucket !== 'completed' && (
+                  <tr className="detail-row">
+                    <td colSpan="8">
+                      <MessengerWindow until={f.messenger_reply_until} name={f.messenger_name} inboxUrl={data.inbox_url} staffAt={f.messenger_staff_at} onPaste={() => setPasting(f)} message={f.ready_message} copied={copied === f.id} onCopy={() => copy(f.ready_message, f.id)} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -117,6 +147,7 @@ export default function FollowUps() {
       {completing && (
         <OutcomeForm followUp={completing} onClose={() => setCompleting(null)} onSaved={() => { setCompleting(null); reload(); }} />
       )}
+      {pasting && <PasteSentMessage followUp={pasting} onClose={() => setPasting(null)} onSaved={() => { setPasting(null); reload(); }} />}
       {creating && <NewFollowUp onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload(); }} />}
     </>
   );
@@ -172,4 +203,76 @@ function FollowUpStatus({ days }) {
   if (days === null || days === undefined) return null;
   const [tone, label] = days < 0 ? ['danger', 'Overdue'] : days === 0 ? ['danger', 'Due Today'] : days <= 3 ? ['warning', 'Due Soon'] : ['ok', 'Upcoming'];
   return <div><span className={`tag tag-${tone}`}>{label}</span></div>;
+}
+
+/** A free-trial check-in is sent by a person in Messenger, which allows it for 7 days after the customer's last message. */
+function MessengerWindow({ until, name, inboxUrl, staffAt, onPaste, message, copied, onCopy }) {
+  if (!until) return <div className="muted small">No Messenger chat is linked to this customer: text or call them.</div>;
+  // "Chat" opens this customer in ManyChat's Live Chat, where a person may send for the same 7 days. Business Suite
+  // cannot be opened on one customer by a link, so it opens on the inbox and the name is searched there.
+  const inbox = inboxUrl
+    ? <> Tap “Chat” beside the store name to message them in ManyChat, or open the <a href={inboxUrl} target="_blank" rel="noopener noreferrer">Business Suite inbox</a>{name ? <> and search for “{name}”</> : null}.</>
+    : <> Tap “Chat” beside the store name to message them in ManyChat.</>;
+  const at = new Date(until);
+  const time = (d) => d.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const when = time(at);
+  return (
+    <>
+      {at > new Date()
+        ? <div className="muted small">Messenger: a person can still message them until {when}.{inbox}</div>
+        : <div className="field-error small">Messenger closed on {when} (7 days after their last message). Text or call them; the chat opens again when they message the Page.</div>}
+      {message && (
+        <div className="ready-message">
+          <div className="muted small">Ready message. Tapping “Chat” copies it too: paste it in the chat, change it if you like, and send.</div>
+          <div className="ready-message-text">{message}</div>
+        </div>
+      )}
+      <div className="sent-elsewhere">
+        {message && <button type="button" className="btn btn-small" onClick={onCopy}>{copied ? 'Copied ✓' : 'Copy message'}</button>}
+        <button type="button" className="btn btn-small" onClick={onPaste}>Paste what you sent</button>
+        {staffAt && <span className="muted small">Last message from your team saved here: {time(new Date(staffAt))}</span>}
+      </div>
+    </>
+  );
+}
+
+/** This site cannot see a message sent in Business Suite or ManyChat: the team pastes it in, and it is saved in the chat here. */
+function PasteSentMessage({ followUp, onClose, onSaved }) {
+  // Starts with the ready message, which is usually what was sent.
+  const [text, setText] = useState(followUp.ready_message || '');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api.post(`/follow-ups/${followUp.id}/sent-message`, { text });
+      onSaved();
+    } catch (err) {
+      setError(err.errors?.text?.[0] || err.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title={`Paste what you sent to ${followUp.store.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="form-grid">
+        <div className="span-2 muted small">
+          This website cannot see a message you sent in Business Suite or ManyChat. Put it here after sending: the ready message is already filled in, change it if you sent something else.
+          <strong> Nothing is sent to the customer from this box.</strong> It is only saved in their chat on this website,
+          so the history is complete and the bot knows what you said when the customer answers.
+        </div>
+        <div className="span-2">
+          <Field label="The message you sent" error={error}>
+            <textarea rows="6" maxLength="2000" value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the message here" required autoFocus />
+          </Field>
+        </div>
+        <div className="form-actions span-2">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving || !text.trim()}>{saving ? 'Saving…' : 'Save in the chat'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
 }

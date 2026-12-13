@@ -18,6 +18,16 @@ class CrmSettings
         'moderate_max_days' => 14,
         // Follow-up reminder this many days after a customer's first order of a product.
         'first_order_follow_up_days' => 5,
+        // Free-trial check-in: a reminder this many days after a store owner filled in the form,
+        // when the free packs should have arrived and some should be sold. Delivery to Visayas
+        // and Mindanao takes longer than to Luzon.
+        // Day 6 everywhere (owner, 2026-12-14): a person may message in Messenger for 7 days after the
+        // customer's last message, and that is often the day of the form, so day 6 is still inside.
+        'trial_check_in_days_luzon' => 6,
+        'trial_check_in_days_vismin' => 6,
+        // The ready message a staff member copies for that check-in. {store} becomes the store's name,
+        // {name} the owner's name. No price in it: prices live in the bot's instructions.
+        'trial_check_in_message' => "Hello po! Kumusta po ang benta ng free packs ng LongLife Corn Coffee sa {store}? Kung nagustuhan po ng mga suki n'yo, pwede na po kayong mag-order, 12 packs pataas, free shipping na po. Ilang packs po ang ipapadala namin?",
         // Messenger: when a staff member is in a chat, the bot gives them this many seconds
         // to answer a new customer message before it answers itself.
         'messenger_staff_wait_seconds' => 60,
@@ -38,6 +48,10 @@ class CrmSettings
         'frequent_max_days' => ['integer', 'min:1', 'max:90'],
         'moderate_max_days' => ['integer', 'min:1', 'max:365'],
         'first_order_follow_up_days' => ['integer', 'min:1', 'max:60'],
+        'trial_check_in_days_luzon' => ['integer', 'min:1', 'max:60'],
+        'trial_check_in_days_vismin' => ['integer', 'min:1', 'max:60'],
+        // Messenger refuses a message longer than 2,000 characters.
+        'trial_check_in_message' => ['string', 'min:10', 'max:1000'],
         'messenger_staff_wait_seconds' => ['integer', 'min:0', 'max:3600'],
         'messenger_follow_ups' => ['boolean'],
         // Up to ten waiting times, each 1 to 1440 minutes, separated by commas.

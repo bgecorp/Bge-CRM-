@@ -66,6 +66,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/follow-ups', [FollowUpController::class, 'index']);
     Route::post('/follow-ups', [FollowUpController::class, 'store']);
     Route::post('/follow-ups/{followUp}/complete', [FollowUpController::class, 'complete']);
+    Route::post('/follow-ups/{followUp}/sent-message', [FollowUpController::class, 'sentMessage'])->middleware('throttle:30,1');
     Route::get('/sales-reps', [SalesRepController::class, 'index']);
 
     // Super admin only.

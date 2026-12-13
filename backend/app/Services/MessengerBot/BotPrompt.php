@@ -4,6 +4,7 @@ namespace App\Services\MessengerBot;
 
 use App\Models\BotPicture;
 use App\Models\MessengerConversation;
+use App\Services\TrialCheckIns;
 use Illuminate\Support\Collection;
 
 /**
@@ -114,13 +115,19 @@ TXT;
         // The owner's pictures the bot already sent here. The line is there only when there are any.
         $sent = $conversation->messages()->where('sender', 'bot')->whereNotNull('image_label')->pluck('image_label')->unique()->values();
         $pictures = $sent->isEmpty() ? '' : "\n- Pictures already sent in this chat: \"".$sent->implode('", "').'"';
+        // The check-in day has come and the team has not closed it yet: the bot raises it when the customer writes.
+        $checkIn = '';
+        if ($application?->status === 'approved' && $application->store_id && app(TrialCheckIns::class)->dueFor($application->store_id)) {
+            $days = (int) ($conversation->form_submitted_at ?? $application->created_at)->diffInDays(now());
+            $checkIn = "\n- Free-trial check-in: this customer filled in the form {$days} days ago, so their free packs should have arrived and some should be sold. When it fits in this chat, ask how the free packs are selling, then invite them to order at least 12 packs with free shipping. Prices and terms come only from the owner's instructions. If you or a staff member already asked in this chat, do not ask again in every reply.";
+        }
 
         return <<<TXT
 - Name on Messenger: {$name}
 - Kind of customer: {$who}
 - Application form: {$form}
 - Details: {$saved}
-- Application: {$status}{$pictures}
+- Application: {$status}{$pictures}{$checkIn}
 TXT;
     }
 
