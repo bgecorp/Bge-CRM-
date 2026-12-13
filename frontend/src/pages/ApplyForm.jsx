@@ -46,28 +46,39 @@ async function call(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.message || 'May problema po sa koneksyon. Pakisubukan ulit.'), { status: res.status, errors: data.errors || {} });
+  if (!res.ok) {
+    // 413 = the server found the form too large, which can only be the pictures.
+    const message = res.status === 413 ? 'Masyado pong malaki ang mga picture. Pakipalitan ng ibang picture at subukan ulit.' : data.message;
+    throw Object.assign(new Error(message || 'May problema po sa koneksyon. Pakisubukan ulit.'), { status: res.status, errors: data.errors || {} });
+  }
   return data;
 }
 
 /** What each box still needs, in the customer's words. Empty object = ready to send. */
 // A phone's photo is several megabytes. It is made smaller here, on the phone, so sending the form stays quick.
-const PICTURE_SIDE = 1600;
+// The live server takes about 1 MB for the whole form (measured: 900 KB goes through, 1.2 MB is refused),
+// so each picture is kept under about 260 KB: smaller and more compressed, step by step, until it fits.
+const PICTURE_CHARS = 350000; // the picture as it is sent (base64 text)
+const PICTURE_STEPS = [[1600, 0.75], [1600, 0.6], [1400, 0.6], [1200, 0.6], [1200, 0.45], [1000, 0.45], [800, 0.4], [640, 0.35]];
 function shrink(file) {
   return new Promise((resolve, reject) => {
     const address = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const scale = Math.min(1, PICTURE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      let url = '';
+      for (const [side, quality] of PICTURE_STEPS) {
+        const scale = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        url = canvas.toDataURL('image/jpeg', quality);
+        if (url.length <= PICTURE_CHARS) break;
+      }
       URL.revokeObjectURL(address);
-      const url = canvas.toDataURL('image/jpeg', 0.8);
       resolve({ url, media_type: 'image/jpeg', data: url.slice(url.indexOf(',') + 1) });
     };
     img.onerror = () => { URL.revokeObjectURL(address); reject(new Error('unreadable')); };
@@ -349,6 +360,7 @@ export default function ApplyForm({ token }) {
 
         {failed && <div className="af-failed" role="alert">{failed}</div>}
         <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>
+        {sending && (pictures.store_photo || pictures.permit) && <p className="af-privacy">Ina-upload po ang mga picture. Sandali lang po, huwag isara ang page.</p>}
         <p className="af-privacy">Gagamitin lang po namin ang detalyeng ito para sa application ninyo. <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
       </form>
     );
