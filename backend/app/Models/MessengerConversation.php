@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class MessengerConversation extends Model
 {
     protected $fillable = [
-        'channel', 'external_id', 'customer_name', 'chat_url', 'form_token', 'form_sent_at', 'form_submitted_at', 'details', 'needs_human', 'human_reason', 'bot_paused',
+        'channel', 'external_id', 'customer_name', 'customer_type', 'chat_url', 'form_token', 'form_sent_at', 'form_submitted_at', 'details', 'needs_human', 'human_reason', 'bot_paused',
         'last_customer_at', 'last_staff_at', 'last_bot_at', 'answer_due_at', 'answering_at', 'bot_error', 'store_application_id',
     ];
 

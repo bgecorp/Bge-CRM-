@@ -10,6 +10,10 @@ import { prepare } from './PhotoCheckPanel.jsx';
 const FILTERS = [['', 'All', 'all'], ['needs_human', 'Needs a person', 'needs_human'], ['paused', 'Bot paused', 'paused']];
 const SENDER = { customer: 'Customer', bot: 'Bot', staff: 'Staff' };
 const CHANNEL = { test: 'Test chat', messenger: 'Messenger', manychat: 'Messenger' };
+// Who the customer said they are, from the three buttons the bot sends first.
+const CUSTOMER_TYPE = { sari_sari: 'Sari-sari store owner', grocery: 'Grocery store owner', agent: 'Distributor agent' };
+const CHOICES = [['sari_sari', 'Sarisari Store Owner'], ['grocery', 'Grocery Store Owner'], ['agent', 'Distributor Agent']];
+const DETAIL_LABELS = { store_name: 'store name', store_type: 'store type', owner_name: 'full name', phone: 'phone', address: 'address', agent_company: 'company', agent_area: 'area covered' };
 
 function when(value) {
   return value ? new Date(value).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
@@ -69,7 +73,7 @@ export default function Conversations() {
                 <tr key={c.id} className="clickable" onClick={() => setOpenId(c.id)}>
                   <td>
                     <strong>{c.details?.store_name || c.customer_name || `Chat #${c.id}`}</strong>
-                    <div className="muted small">{CHANNEL[c.channel] || c.channel} · {when(c.updated_at)}</div>
+                    <div className="muted small">{CHANNEL[c.channel] || c.channel}{CUSTOMER_TYPE[c.customer_type] ? ` · ${CUSTOMER_TYPE[c.customer_type]}` : ''} · {when(c.updated_at)}</div>
                   </td>
                   <td className="conv-last">
                     {c.last_sender && <span className="muted small">{SENDER[c.last_sender]}: </span>}
@@ -211,6 +215,9 @@ function Chat({ id, onClose }) {
     }
   }
 
+  // In a test chat, tap one of the three "who are you" buttons as the customer would in Messenger.
+  const choose = (type) => run(() => api.post(`/conversations/${id}/choose`, { customer_type: type }));
+
   async function send(e) {
     e.preventDefault();
     const message = text.trim();
@@ -260,14 +267,17 @@ function Chat({ id, onClose }) {
           {checking ? ' Claude is checking the photos…' : c.application.checked_at ? ' Photo check done.' : ''}
         </div>
       )}
+      <div className="conv-note muted small">
+        Kind of customer: {CUSTOMER_TYPE[c.customer_type] ? <strong>{CUSTOMER_TYPE[c.customer_type]}</strong> : 'not known yet (the customer has not tapped one of the three buttons)'}
+      </div>
       {c.details && Object.keys(c.details).length > 0 && (
         <div className="conv-note muted small">
-          Saved details: {['store_name', 'store_type', 'owner_name', 'phone', 'address'].filter((k) => c.details[k]).map((k) => `${k.replace('_', ' ')}: ${k === 'store_type' ? (CATEGORY_LABELS[c.details[k]] || c.details[k]) : c.details[k]}`).join(' · ')}
+          Saved details: {Object.keys(DETAIL_LABELS).filter((k) => c.details[k]).map((k) => `${DETAIL_LABELS[k]}: ${k === 'store_type' ? (CATEGORY_LABELS[c.details[k]] || c.details[k]) : c.details[k]}`).join(' · ')}
         </div>
       )}
-      {c.form_sent_at && (
+      {(c.form_sent_at || c.form_submitted_at) && (
         <div className="conv-note muted small">
-          Application form: {c.form_submitted_at ? `filled in by the customer, ${when(c.form_submitted_at)}` : `button sent ${when(c.form_sent_at)}, not filled in yet`}.
+          {c.customer_type === 'agent' ? 'Agent form' : 'Application form'}: {c.form_submitted_at ? `filled in by the customer, ${when(c.form_submitted_at)}` : `${c.customer_type ? 'button' : 'three buttons'} sent ${when(c.form_sent_at)}, not filled in yet`}.
           {c.form_path && <> <a href={c.form_path} target="_blank" rel="noopener noreferrer">Open the customer’s form</a></>}
         </div>
       )}
@@ -280,6 +290,14 @@ function Chat({ id, onClose }) {
             {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} />}
             {m.text}
             {m.has_form && <div className="conv-form-button">Sent with the button “Sagutan ang Form”</div>}
+            {m.has_choice && (
+              <div className="conv-form-button">
+                Sent with three buttons the customer taps in Messenger:{' '}
+                {CHOICES.map(([type, label]) => (c.channel === 'test'
+                  ? <button key={type} type="button" className="btn btn-small" disabled={busy} onClick={() => choose(type)}>{label}</button>
+                  : <span key={type} className="conv-choice">{label}</span>))}
+              </div>
+            )}
           </div>
         ))}
         {answering && <div className="muted small">The bot is typing…</div>}

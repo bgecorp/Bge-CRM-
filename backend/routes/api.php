@@ -5,6 +5,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FollowUpController;
+use App\Http\Controllers\ManyChatChoiceController;
 use App\Http\Controllers\ManyChatController;
 use App\Http\Controllers\ManyChatIncomingController;
 use App\Http\Controllers\MessengerBotController;
@@ -33,6 +34,7 @@ Route::post('/web-orders', [WebOrderController::class, 'store'])->middleware('th
 
 // Public: ManyChat posts each Messenger message here. The shared secret in the request is the check.
 Route::post('/manychat/incoming', ManyChatIncomingController::class)->middleware('throttle:600,1');
+Route::post('/manychat/choice', ManyChatChoiceController::class)->middleware('throttle:300,1');
 
 // Public: the application form a customer opens from the bot's button in Messenger.
 // The long random code in the link is the check. The per-minute limits are roomy because many
@@ -101,6 +103,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/conversations/{conversation}', [ConversationController::class, 'show']);
         Route::put('/conversations/{conversation}', [ConversationController::class, 'update']);
         Route::delete('/conversations/{conversation}', [ConversationController::class, 'destroy']);
+        Route::post('/conversations/{conversation}/choose', [ConversationController::class, 'choose'])->middleware('throttle:30,1');
         Route::post('/conversations/{conversation}/customer-message', [ConversationController::class, 'customerMessage'])->middleware('throttle:30,1');
         Route::post('/conversations/{conversation}/staff-message', [ConversationController::class, 'staffMessage'])->middleware('throttle:30,1');
         Route::post('/conversations/{conversation}/answer', [ConversationController::class, 'answer'])->middleware('throttle:60,1');

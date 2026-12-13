@@ -52,6 +52,14 @@ return [
         'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),
         'button_text' => '📝 Pindutin po ang button sa ibaba para sagutan ang form. 👇',
         'button_caption' => 'Sagutan ang Form',
+        // Before the form, the customer says who they are by tapping one of three buttons inside
+        // Messenger (no page opens). ManyChat tells this site which one was tapped (choice_url), and
+        // the button for that kind of customer's form is the answer. Messenger allows 3 buttons and
+        // 20 characters on each ("Sari-Sari Store Owner" is 21, so it is written without the hyphen).
+        'choice_text' => '📝 Sino po kayo? Pindutin po ang tugma sa inyo. 👇',
+        'choices' => ['sari_sari' => 'Sarisari Store Owner', 'grocery' => 'Grocery Store Owner', 'agent' => 'Distributor Agent'],
+        'choice_url' => env('MESSENGER_CHOICE_URL', 'https://bgecorpsales.com/api/manychat/choice'),
+        'closed_text' => 'Na-review na po ng team ang application na ito. I-message po kami dito kung may babaguhin.',
     ],
 
     // Longest text allowed in each short field, and in the detailed instructions.

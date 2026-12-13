@@ -55,6 +55,16 @@ class ConversationController extends Controller
     }
 
     /** Test chat only: a message (text, a picture, or both) as the customer. */
+    /** In a test chat, a tap on one of the three "who are you" buttons. Real chats tap them in Messenger. */
+    public function choose(Request $request, MessengerConversation $conversation)
+    {
+        $this->testOnly($conversation);
+        $data = $request->validate(['customer_type' => ['required', Rule::in(array_keys(Conversations::CUSTOMER_TYPES))]]);
+        $this->conversations->chose($conversation, $data['customer_type']);
+
+        return $this->full($conversation);
+    }
+
     public function customerMessage(Request $request, MessengerConversation $conversation)
     {
         $this->testOnly($conversation);
@@ -155,7 +165,7 @@ class ConversationController extends Controller
         return array_merge($conversation->toArray(), [
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
             // Opens the customer's form on this same site, so staff can see what the customer sees.
-            'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token : null,
+            'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token.($conversation->customer_type ? '?as='.$conversation->customer_type : '') : null,
             'server_time' => now()->toIso8601String(),
         ]);
     }

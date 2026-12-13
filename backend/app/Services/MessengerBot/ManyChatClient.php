@@ -40,13 +40,49 @@ class ManyChatClient
     /** Sends a short message with one button that opens a web page inside Messenger. */
     public function sendButton(string $subscriberId, string $text, string $caption, string $url): void
     {
+        $this->sendButtons($subscriberId, $text, [['caption' => $caption, 'url' => $url]]);
+    }
+
+    /**
+     * Sends a short message with up to three buttons that open nothing: a tap makes ManyChat post
+     * the button's payload to $url on this site, and what that answers is sent to the customer.
+     *
+     * @param  list<array{caption: string, payload: array<string, string>}>  $buttons
+     */
+    public function sendChoice(string $subscriberId, string $text, string $url, array $buttons): void
+    {
         $this->call('post', '/fb/sending/sendContent', [
             'subscriber_id' => (int) $subscriberId,
             'data' => ['version' => 'v2', 'content' => [
                 'messages' => [[
-                    // Messenger allows 640 characters of text above a button, and 20 on the button.
                     'type' => 'text', 'text' => mb_substr($text, 0, 640),
-                    'buttons' => [['type' => 'url', 'caption' => mb_substr($caption, 0, 20), 'url' => $url, 'webview_size' => 'full']],
+                    'buttons' => array_map(
+                        fn (array $b) => ['type' => 'dynamic_block_callback', 'caption' => mb_substr($b['caption'], 0, 20), 'url' => $url, 'method' => 'post', 'payload' => $b['payload']],
+                        array_slice(array_values($buttons), 0, 3),
+                    ),
+                ]],
+                'actions' => [], 'quick_replies' => [],
+            ]],
+        ]);
+    }
+
+    /**
+     * Sends a short message with up to three buttons, each opening a web page inside Messenger.
+     *
+     * @param  list<array{caption: string, url: string}>  $buttons
+     */
+    public function sendButtons(string $subscriberId, string $text, array $buttons): void
+    {
+        $this->call('post', '/fb/sending/sendContent', [
+            'subscriber_id' => (int) $subscriberId,
+            'data' => ['version' => 'v2', 'content' => [
+                'messages' => [[
+                    // Messenger allows 640 characters of text above the buttons, 3 buttons, and 20 characters on each.
+                    'type' => 'text', 'text' => mb_substr($text, 0, 640),
+                    'buttons' => array_map(
+                        fn (array $b) => ['type' => 'url', 'caption' => mb_substr($b['caption'], 0, 20), 'url' => $b['url'], 'webview_size' => 'full'],
+                        array_slice(array_values($buttons), 0, 3),
+                    ),
                 ]],
                 'actions' => [], 'quick_replies' => [],
             ]],

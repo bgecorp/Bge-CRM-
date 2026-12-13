@@ -75,9 +75,23 @@ class ApplyFormTest extends TestCase
                 $this->sent[] = $text;
             }
 
+            public array $choices = [];
+
+            /** One entry per form button: its text, caption and the form's address. */
             public function sendButton(string $subscriberId, string $text, string $caption, string $url): void
             {
                 $this->buttons[] = compact('subscriberId', 'text', 'caption', 'url');
+            }
+
+            /** One entry per "who are you" message: its text, where a tap is posted, and the three buttons. */
+            public bool $refuseChoice = false;
+
+            public function sendChoice(string $subscriberId, string $text, string $url, array $buttons): void
+            {
+                if ($this->refuseChoice) {
+                    throw new \RuntimeException('ManyChat: wrong button type.');
+                }
+                $this->choices[] = compact('subscriberId', 'text', 'url', 'buttons');
             }
         };
         app()->instance('manychat.client', $fake);
@@ -91,14 +105,21 @@ class ApplyFormTest extends TestCase
         app()->terminate();
     }
 
-    /** A chat whose first reply (with the form button) has gone out. Returns the form's address. */
+    /** A chat whose first reply (with the three "who are you" buttons) has gone out. Returns the form's address. */
     private function chatWithForm(object $manychat): string
     {
         $this->customerSays('Hello po');
-        $url = $manychat->buttons[0]['url'];
-        $this->assertStringStartsWith('https://bgecorpsales.com/apply/', $url);
+        $this->assertCount(1, $manychat->choices);
 
-        return '/api/apply/'.basename($url);
+        return '/api/apply/'.MessengerConversation::sole()->form_token;
+    }
+
+    /** The customer taps one of the three buttons in Messenger: ManyChat posts the button's payload. */
+    private function tap(object $manychat, string $type)
+    {
+        $button = collect($manychat->choices[0]['buttons'])->firstWhere('payload.type', $type);
+
+        return $this->postJson('/api/manychat/choice', $button['payload']);
     }
 
     private function submit(string $path, array $changes = [])
@@ -128,21 +149,36 @@ class ApplyFormTest extends TestCase
         $this->customerSays('Hello po');
         $chat = MessengerConversation::sole();
         $this->assertSame(['Hello po! Pakisagutan po ang form.'], $manychat->sent);
-        $this->assertCount(1, $manychat->buttons);
-        $this->assertSame(self::SUBSCRIBER, $manychat->buttons[0]['subscriberId']);
-        $this->assertSame('Sagutan ang Form', $manychat->buttons[0]['caption']);
-        $this->assertSame('https://bgecorpsales.com/apply/'.$chat->form_token, $manychat->buttons[0]['url']);
+        // One message with three buttons the customer taps inside Messenger: no page opens, and no form button yet.
+        $this->assertSame([], $manychat->buttons);
+        $this->assertCount(1, $manychat->choices);
+        $this->assertSame(self::SUBSCRIBER, $manychat->choices[0]['subscriberId']);
+        $this->assertSame('📝 Sino po kayo? Pindutin po ang tugma sa inyo. 👇', $manychat->choices[0]['text']);
+        $this->assertSame('https://bgecorpsales.com/api/manychat/choice', $manychat->choices[0]['url']);
+        $this->assertSame([
+            ['caption' => 'Sarisari Store Owner', 'payload' => ['code' => $chat->form_token, 'type' => 'sari_sari']],
+            ['caption' => 'Grocery Store Owner', 'payload' => ['code' => $chat->form_token, 'type' => 'grocery']],
+            ['caption' => 'Distributor Agent', 'payload' => ['code' => $chat->form_token, 'type' => 'agent']],
+        ], $manychat->choices[0]['buttons']);
+        foreach ($manychat->choices[0]['buttons'] as $button) {
+            $this->assertLessThanOrEqual(20, mb_strlen($button['caption']), 'Messenger allows 20 characters on a button');
+        }
+        $this->assertTrue($chat->messages->last()->has_choice);
+        $this->assertFalse($chat->messages->last()->has_form);
+        $this->assertStringContainsString('a message with three buttons ("Sarisari Store Owner", "Grocery Store Owner", "Distributor Agent")', $claude->calls[0]['system']);
+        $this->assertStringContainsString('Kind of customer: not known yet', $claude->calls[0]['system']);
         $this->assertSame(40, strlen($chat->form_token));
         $this->assertNotNull($chat->form_sent_at);
-        $this->assertTrue($chat->messages->last()->has_form);
         // Claude was told the button goes out with this reply, and not to ask the details one by one.
         $this->assertStringContainsString('is sent right under your reply', $claude->calls[0]['system']);
         $this->assertStringContainsString('Do not ask for these one by one', $claude->calls[0]['system']);
 
+        // Later replies do not repeat the buttons; the bot is told the customer has not tapped yet.
         $this->customerSays('Libre po ba?');
-        $this->assertCount(1, $manychat->buttons);
-        $this->assertFalse($chat->fresh()->messages->last()->has_form);
-        $this->assertStringContainsString('has not filled it in yet', $claude->calls[1]['system']);
+        $this->assertCount(1, $manychat->choices);
+        $this->assertSame([], $manychat->buttons);
+        $this->assertFalse($chat->fresh()->messages->last()->has_choice);
+        $this->assertStringContainsString('has not tapped one yet', $claude->calls[1]['system']);
     }
 
     public function test_the_form_page_gets_the_store_types_and_the_place_lists(): void
@@ -187,6 +223,8 @@ class ApplyFormTest extends TestCase
         $this->assertSame('Nena Cruz', $chat->details['owner_name']);
         $this->assertSame('09171234567', $chat->details['phone']);
         $this->assertSame('Tapat ng chapel, Brgy. Bagong Pag-asa, Quezon City, Metro Manila', $chat->details['address']);
+        // A Regular Sari-Sari store makes them a sari-sari store owner, whichever button they tapped.
+        $this->assertSame('sari_sari', $chat->customer_type);
         $this->assertSame(['Metro Manila', 'Quezon City', 'Bagong Pag-asa'], [$chat->details['province'], $chat->details['city'], $chat->details['barangay']]);
 
         // Staff see what was filled in, and the bot answers it in Messenger without a second button.
@@ -194,7 +232,8 @@ class ApplyFormTest extends TestCase
         $this->assertStringContainsString("[The customer filled in the application form]\nStore: Nena Store\nType of store: Regular Sari-Sari", $chat->messages[2]->text);
         $this->assertStringContainsString('Contact number: 09171234567', $chat->messages[2]->text);
         $this->assertSame('Salamat po! Pakisend po ng picture ng tindahan.', end($manychat->sent));
-        $this->assertCount(1, $manychat->buttons);
+        $this->assertCount(1, $manychat->choices);
+        $this->assertSame([], $manychat->buttons);
         $system = $claude->calls[1]['system'];
         $this->assertStringContainsString('the customer filled it in', $system);
         $this->assertStringContainsString('store_type: Regular Sari-Sari (picked by the customer; the team confirms it)', $system);
@@ -301,9 +340,145 @@ class ApplyFormTest extends TestCase
         $this->customerSays('Hello po');
         $this->customerSays('Nawala po yung form');
 
-        $this->assertCount(2, $manychat->buttons);
-        $this->assertSame($manychat->buttons[0]['url'], $manychat->buttons[1]['url']);
-        $this->assertTrue(MessengerConversation::sole()->messages->last()->has_form);
+        // Still nobody knows who they are, so the three buttons go out again.
+        $this->assertCount(2, $manychat->choices);
+        $this->assertSame($manychat->choices[0]['buttons'], $manychat->choices[1]['buttons']);
+        $this->assertSame([], $manychat->buttons);
+        $this->assertTrue(MessengerConversation::sole()->messages->last()->has_choice);
+    }
+
+    public function test_tapping_a_button_saves_who_the_customer_is_and_later_only_their_form_is_sent(): void
+    {
+        $claude = $this->fakeClaude([
+            'Hello po! Pakisagutan po ang form.',
+            [['type' => 'tool_use', 'id' => 'c1', 'name' => 'send_form', 'input' => []]],
+            'Ito po ulit ang form.',
+        ]);
+        $manychat = $this->fakeManyChat();
+        $path = $this->chatWithForm($manychat);
+
+        $chat = MessengerConversation::sole();
+        $form = 'https://bgecorpsales.com/apply/'.$chat->form_token.'?as=grocery';
+
+        // ManyChat posts the tap here, and sends the customer what this answers: the button for their form.
+        $this->tap($manychat, 'grocery')->assertOk()->assertExactJson(['version' => 'v2', 'content' => [
+            'messages' => [[
+                'type' => 'text', 'text' => '📝 Pindutin po ang button sa ibaba para sagutan ang form. 👇',
+                'buttons' => [['type' => 'url', 'caption' => 'Sagutan ang Form', 'url' => $form, 'webview_size' => 'full']],
+            ]],
+            'actions' => [], 'quick_replies' => [],
+        ]]);
+        $this->assertSame('grocery', $chat->fresh()->customer_type);
+        $this->getJson($path)->assertOk()->assertJsonPath('customer_type', 'grocery');
+        // Staff see the tap and the button in the chat; the bot was not asked, so nothing waits for it.
+        $messages = $chat->fresh()->messages;
+        $this->assertSame(['customer', 'bot', 'customer', 'bot'], $messages->pluck('sender')->all());
+        $this->assertSame('[The customer tapped the button: Grocery Store Owner]', $messages[2]->text);
+        $this->assertTrue($messages[3]->has_form);
+        $this->assertNull($chat->fresh()->answer_due_at);
+        $this->assertCount(1, $claude->calls);
+        // A second tap on the same button answers the same, without writing it down twice.
+        $this->tap($manychat, 'grocery')->assertOk();
+        $this->assertCount(4, $chat->fresh()->messages);
+
+        // Anything else is refused: an unknown kind, a made-up code, a body without the code.
+        $this->postJson('/api/manychat/choice', ['code' => $chat->form_token, 'type' => 'owner'])->assertNotFound();
+        $this->postJson('/api/manychat/choice', ['code' => str_repeat('a', 40), 'type' => 'grocery'])->assertNotFound();
+        $this->postJson('/api/manychat/choice', ['type' => 'agent'])->assertNotFound();
+        $this->assertSame('grocery', $chat->fresh()->customer_type);
+
+        // Later, the bot sends only the one button for their form.
+        $this->customerSays('Nawala po yung form');
+        $this->assertCount(1, $manychat->choices);
+        $this->assertSame([['subscriberId' => self::SUBSCRIBER, 'text' => '📝 Pindutin po ang button sa ibaba para sagutan ang form. 👇', 'caption' => 'Sagutan ang Form', 'url' => $form]], $manychat->buttons);
+        $this->assertStringContainsString('Kind of customer: Grocery store owner (their own answer)', $claude->calls[1]['system']);
+        $this->assertStringContainsString('[The customer tapped the button: Grocery Store Owner]', json_encode($claude->calls[1]['messages']));
+    }
+
+    public function test_the_plain_form_button_goes_out_if_manychat_refuses_the_three_buttons(): void
+    {
+        $this->fakeClaude(['Hello po!']);
+        $manychat = $this->fakeManyChat();
+        $manychat->refuseChoice = true;
+        $this->customerSays('Hello po');
+
+        $chat = MessengerConversation::sole();
+        $this->assertSame([], $manychat->choices);
+        $this->assertSame([['subscriberId' => self::SUBSCRIBER, 'text' => '📝 Pindutin po ang button sa ibaba para sagutan ang form. 👇', 'caption' => 'Sagutan ang Form', 'url' => 'https://bgecorpsales.com/apply/'.$chat->form_token]], $manychat->buttons);
+        $this->assertFalse($chat->needs_human);
+    }
+
+    public function test_a_tap_after_the_team_decided_does_not_reopen_the_form(): void
+    {
+        $this->fakeClaude([]);
+        $manychat = $this->fakeManyChat();
+        $this->chatWithForm($manychat);
+        $chat = MessengerConversation::sole();
+        $application = StoreApplication::create(['source' => 'messenger', 'status' => 'approved', 'store_name' => 'Nena Store']);
+        $chat->update(['store_application_id' => $application->id]);
+
+        $this->tap($manychat, 'agent')->assertOk()
+            ->assertJsonPath('content.messages.0.text', 'Na-review na po ng team ang application na ito. I-message po kami dito kung may babaguhin.')
+            ->assertJsonMissingPath('content.messages.0.buttons');
+        $this->assertNull($chat->fresh()->customer_type);
+    }
+
+    public function test_the_bot_saves_who_the_customer_is_when_they_say_it_in_the_chat(): void
+    {
+        $this->fakeClaude([
+            'Hello po! Pakisagutan po ang form.',
+            [['type' => 'tool_use', 'id' => 'c1', 'name' => 'save_details', 'input' => ['customer_type' => 'agent']], ['type' => 'tool_use', 'id' => 'c2', 'name' => 'send_form', 'input' => []]],
+            'Salamat po! Pakisagutan po ang form para sa agent.',
+        ]);
+        $manychat = $this->fakeManyChat();
+        $this->customerSays('Hello po');
+        $this->customerSays('Agent po ako ng isang distributor');
+
+        $chat = MessengerConversation::sole();
+        $this->assertSame('agent', $chat->customer_type);
+        $this->assertCount(1, $manychat->buttons);
+        $this->assertSame('https://bgecorpsales.com/apply/'.$chat->form_token.'?as=agent', $manychat->buttons[0]['url']);
+    }
+
+    public function test_an_agent_fills_in_the_shorter_form_and_a_person_is_asked_to_take_over(): void
+    {
+        $claude = $this->fakeClaude(['Hello po! Pakisagutan po ang form.', 'Salamat po! May team member po na sasagot sa inyo dito.']);
+        $manychat = $this->fakeManyChat();
+        $path = $this->chatWithForm($manychat);
+        $agent = ['customer_type' => 'agent', 'owner_name' => '  Ramon   Santos ', 'company' => 'RS Trading', 'phone' => '0918-765-4321', 'area' => 'Quezon City at Caloocan'];
+
+        // It insists on complete answers and a correct number, like the store form.
+        $this->withoutMiddleware(ThrottleRequests::class);
+        $this->postJson($path, ['customer_type' => 'agent'])->assertStatus(422)->assertJsonValidationErrors(['owner_name', 'company', 'phone', 'area']);
+        $this->postJson($path, ['phone' => '0918765432'] + $agent)->assertStatus(422)->assertJsonValidationErrors(['phone']);
+        $this->postJson($path, ['owner_name' => 'Ramon'] + $agent)->assertStatus(422)->assertJsonValidationErrors(['owner_name']);
+        $this->assertNull(MessengerConversation::sole()->form_submitted_at);
+
+        $this->postJson($path, $agent)->assertOk()->assertExactJson(['ok' => true]);
+        app()->terminate();
+
+        $chat = MessengerConversation::sole();
+        $this->assertSame('agent', $chat->customer_type);
+        $this->assertNotNull($chat->form_submitted_at);
+        $this->assertSame(['Ramon Santos', '09187654321', 'RS Trading', 'Quezon City at Caloocan'], [$chat->details['owner_name'], $chat->details['phone'], $chat->details['agent_company'], $chat->details['agent_area']]);
+        // An agent is not a free-packs application: nothing goes to Applications, a person takes over.
+        $this->assertNull($chat->application);
+        $this->assertSame(0, StoreApplication::count());
+        $this->assertTrue($chat->needs_human);
+        $this->assertSame('An agent of a distributor filled in the form. Please take over this chat.', $chat->human_reason);
+        $this->assertSame("[The customer filled in the agent form]\nFull name: Ramon Santos\nCompany: RS Trading\nContact number: 09187654321\nArea covered: Quezon City at Caloocan", $chat->messages[2]->text);
+        // The bot still answers, told how to treat an agent.
+        $this->assertSame('Salamat po! May team member po na sasagot sa inyo dito.', end($manychat->sent));
+        $this->assertStringContainsString('Kind of customer: Distributor agent (their own answer)', $claude->calls[1]['system']);
+        $this->assertStringContainsString('Agents of a distributor do not apply for the free packs', $claude->calls[1]['system']);
+
+        // A tap on another button afterwards offers that form, but changes nothing until it is sent.
+        $this->tap($manychat, 'grocery')->assertOk()->assertJsonPath('content.messages.0.buttons.0.url', 'https://bgecorpsales.com/apply/'.$chat->form_token.'?as=grocery');
+        $this->assertSame('agent', $chat->fresh()->customer_type);
+
+        // Opening the form again shows the agent's own answers.
+        $this->getJson($path)->assertOk()->assertJsonPath('customer_type', 'agent')
+            ->assertJsonPath('filled', ['owner_name' => 'Ramon Santos', 'phone' => '09187654321', 'company' => 'RS Trading', 'area' => 'Quezon City at Caloocan']);
     }
 
     public function test_no_button_when_the_details_are_already_in_or_the_bot_could_not_reply(): void

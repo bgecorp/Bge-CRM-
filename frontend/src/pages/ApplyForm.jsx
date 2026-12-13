@@ -6,8 +6,22 @@ import '../apply.css';
 // The CRM's four store types (the same values the server accepts).
 const STORE_TYPES = [['small_sari_sari', 'Small Sari-Sari'], ['regular_sari_sari', 'Regular Sari-Sari'], ['mini_grocery', 'Mini-Grocery'], ['regular_grocery', 'Regular Grocery']];
 
+// Who the customer is. They say so in Messenger by tapping a button; the form's link then carries it as "?as=...".
+// A link without it (an older button) opens the store form with all four store types.
+const ALL_TYPES = STORE_TYPES.map(([value]) => value);
+const KINDS = {
+  sari_sari: { title: 'Free Packs Application Form', types: ['small_sari_sari', 'regular_sari_sari'] },
+  grocery: { title: 'Free Packs Application Form', types: ['mini_grocery', 'regular_grocery'] },
+  agent: { title: 'Distributor Agent Form', types: [] },
+};
+const STORE = { title: 'Free Packs Application Form', types: ALL_TYPES };
+const asked = () => {
+  const as = new URLSearchParams(window.location.search).get('as');
+  return KINDS[as] ? as : null;
+};
+
 const PHONE_HELP = 'Ilagay po ang tamang cellphone number: 11 numero na nagsisimula sa 09 (halimbawa 09171234567).';
-const EMPTY = { store_name: '', store_type: '', owner_name: '', phone: '', province: '', city: '', barangay: '', landmark: '' };
+const EMPTY = { store_name: '', store_type: '', owner_name: '', phone: '', province: '', city: '', barangay: '', landmark: '', company: '', area: '' };
 
 /** A Philippine mobile number as 09XXXXXXXXX, or null. Same rule as the server. */
 export function mobile(typed) {
@@ -31,12 +45,17 @@ async function call(path, body) {
 }
 
 /** What each box still needs, in the customer's words. Empty object = ready to send. */
-function check(form) {
+function check(form, kind) {
   const e = {};
-  if (form.store_name.trim().length < 2) e.store_name = 'Ilagay po ang pangalan ng tindahan.';
-  if (!form.store_type) e.store_type = 'Pumili po ng klase ng tindahan.';
   if (!/^\S+(\s+\S+)+$/.test(form.owner_name.trim())) e.owner_name = 'Ilagay po ang buong pangalan (pangalan at apelyido).';
   if (!mobile(form.phone)) e.phone = PHONE_HELP;
+  if (kind === 'agent') {
+    if (form.company.trim().length < 2) e.company = 'Ilagay po ang pangalan ng company ninyo.';
+    if (form.area.trim().length < 3) e.area = 'Ilagay po ang lugar na sakop ninyo.';
+    return e;
+  }
+  if (form.store_name.trim().length < 2) e.store_name = 'Ilagay po ang pangalan ng tindahan.';
+  if (!form.store_type) e.store_type = 'Pumili po ng klase ng tindahan.';
   if (!form.province) e.province = 'Pumili po ng probinsya.';
   if (!form.city) e.city = 'Pumili po ng city o municipality.';
   if (!form.barangay) e.barangay = 'Pumili po ng barangay.';
@@ -47,6 +66,9 @@ function check(form) {
 export default function ApplyForm({ token }) {
   // The form shows at once. What the server knows about it (filled in before? closed?) arrives a moment later.
   const [info, setInfo] = useState({ open: true, submitted: false });
+  // Who the customer is: from the button they tapped in Messenger, else what the server remembers.
+  const [kind, setKind] = useState(asked);
+  const shown = KINDS[kind] || STORE;
   const [problem, setProblem] = useState('');
   const touched = useRef(false);
   const [form, setForm] = useState(EMPTY);
@@ -57,7 +79,7 @@ export default function ApplyForm({ token }) {
   const [done, setDone] = useState(false);
   const top = useRef(null);
 
-  useEffect(() => { document.title = 'LongLife Free Packs Application Form'; }, []);
+  useEffect(() => { document.title = `LongLife ${shown.title}`; }, [shown]);
 
   useEffect(() => {
     // apply.html already asked the server while this script was loading; use that answer if it is there.
@@ -75,7 +97,14 @@ export default function ApplyForm({ token }) {
       .then((d) => {
         setInfo(d);
         // Earlier answers are put back only if the customer has not started typing.
-        if (d.filled && !touched.current) setForm({ ...EMPTY, ...d.filled });
+        // (When they tapped a different kind's button this time, the old answers are for another form.)
+        const sameKind = !asked() || !d.customer_type || asked() === d.customer_type || (asked() !== 'agent' && d.customer_type !== 'agent');
+        if (d.filled && !touched.current && sameKind) {
+          const filled = { ...EMPTY, ...d.filled };
+          if (asked() && asked() !== 'agent' && !KINDS[asked()].types.includes(filled.store_type)) filled.store_type = '';
+          setForm(filled);
+        }
+        setKind((k) => k || (KINDS[d.customer_type] ? d.customer_type : null));
       })
       // A link that does not exist says so. A weak signal does not block the form: sending it will show any problem.
       .catch((e) => { if (e.status === 404) setProblem('Hindi po mabuksan ang form na ito. Pakibuksan ulit mula sa button sa Messenger.'); });
@@ -108,7 +137,7 @@ export default function ApplyForm({ token }) {
 
   async function submit(e) {
     e.preventDefault();
-    const found = check(form);
+    const found = check(form, kind);
     setErrors(found);
     if (Object.keys(found).length > 0) {
       setFailed('May kulang o mali pa po. Pakitingnan ang mga naka-pula.');
@@ -118,7 +147,9 @@ export default function ApplyForm({ token }) {
     setSending(true);
     setFailed('');
     try {
-      await call(`/apply/${token}`, form);
+      await call(`/apply/${token}`, kind === 'agent'
+        ? { customer_type: 'agent', owner_name: form.owner_name, company: form.company, phone: form.phone, area: form.area }
+        : { ...form, customer_type: kind });
       setDone(true);
       top.current?.scrollIntoView();
     } catch (err) {
@@ -147,22 +178,48 @@ export default function ApplyForm({ token }) {
       <div className="af-done">
         <div className="af-check" aria-hidden="true">✓</div>
         <h2>Salamat po!</h2>
-        <p>Natanggap na namin ang detalye ng tindahan ninyo.</p>
-        <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger para ituloy ang application.</p>
+        {kind === 'agent' ? (
+          <>
+            <p>Natanggap na namin ang detalye ninyo.</p>
+            <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger. May team member po na sasagot sa inyo doon.</p>
+          </>
+        ) : (
+          <>
+            <p>Natanggap na namin ang detalye ng tindahan ninyo.</p>
+            <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger para ituloy ang application.</p>
+          </>
+        )}
       </div>
     );
   } else if (!info.open) {
     body = <p className="af-message">Na-review na po ng team ang application na ito. I-message po kami sa Messenger kung may babaguhin.</p>;
+  } else if (kind === 'agent') {
+    body = (
+      <form onSubmit={submit} noValidate>
+        {info.submitted && info.customer_type === 'agent' && <p className="af-note">Nasagutan n’yo na po ito. Pwede n’yong baguhin ang detalye at i-submit ulit.</p>}
+
+        {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onChange={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
+        {field('company', 'Pangalan ng Company', <input value={form.company} onChange={set('company')} maxLength={120} autoComplete="organization" />, 'Ang distributor company na kinabibilangan ninyo')}
+        {field('phone', 'Contact Number', (
+          <input value={form.phone} onChange={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="09XXXXXXXXX" />
+        ), '11 numero, nagsisimula sa 09')}
+        {field('area', 'Lugar na Sakop', <input value={form.area} onChange={set('area')} maxLength={200} />, 'Halimbawa: Quezon City at Caloocan')}
+
+        {failed && <div className="af-failed" role="alert">{failed}</div>}
+        <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>
+        <p className="af-privacy">Gagamitin lang po namin ang detalyeng ito para makausap kayo. <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
+      </form>
+    );
   } else {
     body = (
       <form onSubmit={submit} noValidate>
-        {info.submitted && <p className="af-note">Nasagutan n’yo na po ito. Pwede n’yong baguhin ang detalye at i-submit ulit.</p>}
+        {info.submitted && info.customer_type !== 'agent' && <p className="af-note">Nasagutan n’yo na po ito. Pwede n’yong baguhin ang detalye at i-submit ulit.</p>}
 
         {field('store_name', 'Pangalan ng Tindahan', <input value={form.store_name} onChange={set('store_name')} maxLength={120} autoComplete="organization" />)}
         {field('store_type', 'Klase ng Tindahan', (
           <select value={form.store_type} onChange={set('store_type')}>
             <option value="">Pumili</option>
-            {STORE_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {STORE_TYPES.filter(([value]) => shown.types.includes(value)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         ))}
         {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onChange={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
@@ -203,7 +260,7 @@ export default function ApplyForm({ token }) {
       <main className="af-card">
         <header className="af-head">
           <img src="/longlife-logo.webp" alt="LongLife" width="480" height="112" />
-          <h1>Free Packs Application Form</h1>
+          <h1>{shown.title}</h1>
         </header>
         {body}
       </main>

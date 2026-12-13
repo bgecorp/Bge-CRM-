@@ -28,6 +28,9 @@ class Conversations
 
     private const DETAIL_KEYS = ['store_name', 'owner_name', 'phone', 'address'];
 
+    /** Who the customer says they are, and how the team reads it. */
+    public const CUSTOMER_TYPES = ['sari_sari' => 'Sari-sari store owner', 'grocery' => 'Grocery store owner', 'agent' => 'Distributor agent'];
+
     /** Set by the send_form tool while a reply is being written: attach the form button to it. */
     private bool $formAsked = false;
 
@@ -177,7 +180,9 @@ class Conversations
             $conversation->update(['form_token' => $conversation->form_token ?: Str::random(40), 'form_sent_at' => now()]);
             $formUrl = $this->formUrl($conversation);
         }
-        $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null);
+        // Until we know who the customer is, the three buttons go out; after that, the button for their form.
+        $choice = $formUrl !== null && $conversation->customer_type === null;
+        $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null && ! $choice, $choice);
         $newer = $conversation->messages()->where('sender', 'customer')->where('id', '>', $lastSeen)->exists();
         $conversation->update(array_merge([
             'last_bot_at' => now(),
@@ -217,6 +222,75 @@ class Conversations
         return config('messenger_bot.form.base_url').'/'.$conversation->form_token;
     }
 
+    /** The form's address for one kind of customer (or the plain form when we do not know the kind). */
+    public function formUrlFor(MessengerConversation $conversation, ?string $type): string
+    {
+        return $this->formUrl($conversation).($type !== null ? "?as={$type}" : '');
+    }
+
+    /**
+     * The customer tapped one of the three "who are you" buttons in Messenger. The kind is saved,
+     * the tap and the answer are kept in the chat for staff, and the answer is returned: the
+     * button that opens the form for that kind of customer. The bot is not asked; this is instant.
+     *
+     * @return array{text: string, button: array{caption: string, url: string}|null}
+     */
+    public function chose(MessengerConversation $conversation, string $type): array
+    {
+        if (! isset(self::CUSTOMER_TYPES[$type])) {
+            throw new RuntimeException('Unknown kind of customer.');
+        }
+        $form = config('messenger_bot.form');
+        $open = $this->formOpen($conversation);
+        // A tap says who they are until a form is in; after that, only sending a form changes it.
+        if ($open && $conversation->form_submitted_at === null) {
+            $this->setCustomerType($conversation, $type);
+        }
+        $answer = $open
+            ? ['text' => $form['button_text'], 'button' => ['caption' => $form['button_caption'], 'url' => '']]
+            : ['text' => $form['closed_text'], 'button' => null];
+
+        $tap = "[The customer tapped the button: {$form['choices'][$type]}]";
+        // A second tap on the same button gets the same answer, but is not written down twice.
+        $repeat = $conversation->messages()->reorder('id', 'desc')->limit(2)->pluck('text')->contains($tap);
+        if (! $repeat) {
+            $this->store($conversation, 'customer', $tap);
+            $this->store($conversation, 'bot', $answer['text'], null, null, $open);
+        }
+        $conversation->update(array_merge(
+            ['last_customer_at' => now(), 'last_bot_at' => now()],
+            $open ? ['form_token' => $conversation->form_token ?: Str::random(40), 'form_sent_at' => now()] : [],
+        ));
+        if ($open) {
+            $answer['button']['url'] = $this->formUrlFor($conversation, $type);
+        }
+
+        return $answer;
+    }
+
+    /** Saves who the customer says they are. Anything that is not one of the three kinds is ignored. */
+    public function setCustomerType(MessengerConversation $conversation, ?string $type): bool
+    {
+        if ($type === null || ! isset(self::CUSTOMER_TYPES[$type])) {
+            return false;
+        }
+        if ($conversation->customer_type !== $type) {
+            $conversation->update(['customer_type' => $type]);
+        }
+
+        return true;
+    }
+
+    /** The kind of customer a store type belongs to. */
+    public static function customerTypeOf(?string $storeType): ?string
+    {
+        return match ($storeType) {
+            'small_sari_sari', 'regular_sari_sari' => 'sari_sari',
+            'mini_grocery', 'regular_grocery' => 'grocery',
+            default => null,
+        };
+    }
+
     /** True until the button has gone out once, for a customer whose details are still missing. */
     private function formDue(MessengerConversation $conversation): bool
     {
@@ -235,7 +309,10 @@ class Conversations
     public function formSubmitted(MessengerConversation $conversation, array $form): void
     {
         $form['address'] = "{$form['landmark']}, Brgy. {$form['barangay']}, {$form['city']}, {$form['province']}";
-        $conversation->update(['details' => array_merge($conversation->details ?? [], $form), 'form_submitted_at' => now()]);
+        $conversation->update([
+            'details' => array_merge($conversation->details ?? [], $form), 'form_submitted_at' => now(),
+            'customer_type' => self::customerTypeOf($form['store_type']) ?? $conversation->customer_type,
+        ]);
 
         $application = $conversation->application;
         if ($application && $application->status === 'new') {
@@ -247,6 +324,28 @@ class Conversations
 
         $type = PhotoCheck::LABELS[$form['store_type']] ?? $form['store_type'];
         $this->customerMessage($conversation, "[The customer filled in the application form]\nStore: {$form['store_name']}\nType of store: {$type}\nFull name: {$form['owner_name']}\nContact number: {$form['phone']}\nAddress: {$form['address']}");
+    }
+
+    /**
+     * An agent of a distributor sent their form. Agents do not apply for the free packs, so nothing
+     * goes to Applications: the details are saved and a person is asked to take over the chat.
+     *
+     * @param  array{owner_name: string, company: string, phone: string, area: string}  $form
+     */
+    public function agentFormSubmitted(MessengerConversation $conversation, array $form): void
+    {
+        $conversation->update([
+            'details' => array_merge($conversation->details ?? [], [
+                'owner_name' => $form['owner_name'], 'phone' => $form['phone'],
+                'agent_company' => $form['company'], 'agent_area' => $form['area'],
+            ]),
+            'form_submitted_at' => now(),
+            'customer_type' => 'agent',
+            'needs_human' => true,
+            'human_reason' => 'An agent of a distributor filled in the form. Please take over this chat.',
+        ]);
+
+        $this->customerMessage($conversation, "[The customer filled in the agent form]\nFull name: {$form['owner_name']}\nCompany: {$form['company']}\nContact number: {$form['phone']}\nArea covered: {$form['area']}");
     }
 
     public function delete(MessengerConversation $conversation): void
@@ -278,9 +377,21 @@ class Conversations
         try {
             $client = $this->manyChatClient();
             $client->sendText((string) $conversation->external_id, $text);
-            if ($formUrl !== null) {
-                $form = config('messenger_bot.form');
-                $client->sendButton((string) $conversation->external_id, $form['button_text'], $form['button_caption'], $formUrl);
+            $form = config('messenger_bot.form');
+            if ($formUrl !== null && $conversation->customer_type === null) {
+                // Tap buttons: nothing opens. ManyChat posts the tapped one to choice_url (ManyChatChoiceController).
+                try {
+                    $client->sendChoice((string) $conversation->external_id, $form['choice_text'], $form['choice_url'], array_map(
+                        fn (string $type, string $caption) => ['caption' => $caption, 'payload' => ['code' => $conversation->form_token, 'type' => $type]],
+                        array_keys($form['choices']), array_values($form['choices']),
+                    ));
+                } catch (RuntimeException $e) {
+                    // ManyChat would not send the tap buttons: the customer still gets the form, with all store types.
+                    Log::warning('ManyChat refused the three choice buttons; the plain form button was sent instead', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+                    $client->sendButton((string) $conversation->external_id, $form['button_text'], $form['button_caption'], $this->formUrl($conversation));
+                }
+            } elseif ($formUrl !== null) {
+                $client->sendButton((string) $conversation->external_id, $form['button_text'], $form['button_caption'], $this->formUrlFor($conversation, $conversation->customer_type));
             }
         } catch (RuntimeException $e) {
             // The reply is saved here but the customer did not get it: a person must step in.
@@ -307,7 +418,7 @@ class Conversations
         return new ManyChatClient($key);
     }
 
-    private function store(MessengerConversation $conversation, string $sender, ?string $text, ?array $image = null, ?string $externalId = null, bool $hasForm = false): MessengerMessage
+    private function store(MessengerConversation $conversation, string $sender, ?string $text, ?array $image = null, ?string $externalId = null, bool $hasForm = false, bool $hasChoice = false): MessengerMessage
     {
         $text = $text !== null && trim($text) !== '' ? mb_substr(trim($text), 0, 5000) : null;
         $path = null;
@@ -325,7 +436,7 @@ class Conversations
 
         return $conversation->messages()->create([
             'sender' => $sender, 'text' => $text, 'image_path' => $path,
-            'image_media_type' => $image['media_type'] ?? null, 'has_form' => $hasForm, 'external_id' => $externalId,
+            'image_media_type' => $image['media_type'] ?? null, 'has_form' => $hasForm, 'has_choice' => $hasChoice, 'external_id' => $externalId,
         ]);
     }
 
@@ -439,9 +550,13 @@ class Conversations
             }
         }
         $conversation->update(['details' => $details]);
+        $typed = is_string($input['customer_type'] ?? null) && $this->setCustomerType($conversation, $input['customer_type']);
+        if ($conversation->customer_type === 'agent') {
+            return 'Saved. This customer is an agent of a distributor: they fill in the agent form, not the free-packs application.';
+        }
         $missing = array_diff(self::DETAIL_KEYS, array_keys($details));
 
-        return 'Saved.'.($missing ? ' Still missing: '.implode(', ', $missing).'.' : ' All four details are saved.');
+        return 'Saved.'.($typed ? ' The kind of customer is saved too.' : '').($missing ? ' Still missing: '.implode(', ', $missing).'.' : ' All four details are saved.');
     }
 
     private function toolSubmit(MessengerConversation $conversation, array $input): string
@@ -509,7 +624,9 @@ class Conversations
         }
         $this->formAsked = true;
 
-        return 'The form button ("'.config('messenger_bot.form.button_caption').'") will be sent right under your reply. Ask the customer to tap it and fill in the form.';
+        return $conversation->customer_type === null
+            ? 'The three buttons (who they are) will be sent right under your reply. Ask the customer to tap the one that fits them; the button for their form comes right after the tap.'
+            : 'The form button ("'.config('messenger_bot.form.button_caption').'") will be sent right under your reply. Ask the customer to tap it and fill in the form.';
     }
 
     public static function tools(): array
@@ -525,6 +642,7 @@ class Conversations
                     'owner_name' => $string('Full name of the owner or contact person'),
                     'phone' => $string('Mobile number'),
                     'address' => $string('Complete address of the store'),
+                    'customer_type' => ['type' => 'string', 'enum' => array_keys(self::CUSTOMER_TYPES), 'description' => 'Who the customer says they are: owner of a sari-sari store, owner of a grocery, or agent of a distributor company'],
                 ]],
             ],
             [
@@ -537,7 +655,7 @@ class Conversations
             ],
             [
                 'name' => 'send_form',
-                'description' => 'Send the application form button again, under your reply. Use it when the customer asks for the form, cannot find the button, or wants to correct what they filled in. The first reply to a new customer already carries the button, so do not call it then.',
+                'description' => 'Send the form again, under your reply: the three buttons while we do not know who the customer is, or the one button for their form once we do. Use it when the customer asks for the form, cannot find the buttons, has just told you in the chat who they are, or wants to correct what they filled in. The first reply to a new customer already carries the buttons, so do not call it then.',
                 'inputSchema' => ['type' => 'object', 'properties' => new \stdClass],
             ],
             [

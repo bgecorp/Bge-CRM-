@@ -86,6 +86,12 @@ class ManyChatTest extends TestCase
                 }
                 $this->buttons[] = [$subscriberId, $caption, $url];
             }
+
+            /** The three "who are you" buttons, kept in the same list as the form button. */
+            public function sendChoice(string $subscriberId, string $text, string $url, array $buttons): void
+            {
+                $this->buttons[] = [$subscriberId, $buttons[0]['caption'], $url];
+            }
         };
         $fake->fail = $fail;
         app()->instance('manychat.client', $fake);

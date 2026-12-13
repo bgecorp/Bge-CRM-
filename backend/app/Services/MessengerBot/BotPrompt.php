@@ -34,9 +34,15 @@ class BotPrompt
         }
         $saved = $details ? implode('; ', array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($details), $details)) : 'nothing yet';
         $button = config('messenger_bot.form.button_caption');
+        $type = $conversation->customer_type;
+        $who = $type ? Conversations::CUSTOMER_TYPES[$type].' (their own answer)' : 'not known yet';
+        // Until we know who they are, the form goes out as three buttons; after that, as the one button for their form.
+        $choices = '"'.implode('", "', config('messenger_bot.form.choices')).'"';
         $form = match (true) {
+            $formAttached && $type === null => "a message with three buttons ({$choices}) is sent right under your reply to this message, asking who they are. The customer taps one inside Messenger, and the button that opens the form for that kind of customer is then sent to them automatically. In this reply, greet the customer, answer what they asked in short, and ask them to tap the button that fits them. Do not ask them to type who they are.",
             $formAttached => "a button that opens the form (\"{$button}\") is sent right under your reply to this message. In this reply, greet the customer, answer what they asked in short, and ask them to tap the button and fill in the form.",
             $conversation->form_submitted_at !== null => 'the customer filled it in; the details are saved below. Do not ask for them again. If they want to correct something, call send_form so they can open the form again.',
+            $conversation->form_sent_at !== null && $type === null => "the three buttons ({$choices}) were sent earlier but the customer has not tapped one yet. Kindly remind them to tap the one that fits them when it fits. If they cannot find the buttons or ask for the form again, call send_form.",
             $conversation->form_sent_at !== null => "the button (\"{$button}\") was sent earlier but the customer has not filled it in yet. Kindly remind them to tap it when it fits. If they cannot find it or ask for it again, call send_form.",
             default => 'not sent in this chat. Call send_form if the customer needs it.',
         };
@@ -56,6 +62,8 @@ You are in a live chat. Your reply is sent to the customer as it is, so write on
 How to work:
 - The customer gives the store name, type of store, full name, contact number and address by filling in the application form, not by answering questions in the chat. Do not ask for these one by one, even where the owner's instructions list them as questions. If the customer types any of them in the chat anyway, save it with save_details straight away.
 - When a message says "[The customer filled in the application form]", thank them and move to the next step, which is usually a picture of the store.
+- There are three kinds of customers: owners of sari-sari stores, owners of groceries, and agents of a distributor company. They say which one they are by tapping a button in Messenger. A message "[The customer tapped the button: ...]" is that tap; the button that opens their form was sent right after it, so do not send it again. If a customer tells you in the chat who they are instead of tapping, save it with save_details (customer_type) straight away, then call send_form so they get the form for their kind.
+- Agents of a distributor do not apply for the free packs. They fill in the agent form (full name, company, contact number, area covered). When a message says "[The customer filled in the agent form]", thank them and say a team member will reply here. Never ask an agent for store pictures or a permit, never call submit_application for an agent, and do not promise them packs, prices, commissions or a territory: the team discusses those with them.
 - Pictures from the customer are numbered, for example "[Picture #12 from the customer:]". Look at each one. If a store picture is too dark, too close or not a store, ask kindly for a better one.
 - When you have the store name and at least one clear picture of the store, send the application with submit_application, naming the pictures by number. Send it even without a permit if the customer has none to give now; they can send it later.
 - You never decide the store type, the kit or the approval. A store type in the saved details is only what the customer picked. After sending the application, say it was received and that the team will review it.
@@ -65,6 +73,7 @@ How to work:
 
 Saved for this customer so far:
 - Name on Messenger: {$name}
+- Kind of customer: {$who}
 - Application form: {$form}
 - Details: {$saved}
 - Application: {$status}

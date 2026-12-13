@@ -19,6 +19,9 @@ class ApplyFormController extends Controller
 {
     private const FIELDS = ['store_name', 'store_type', 'owner_name', 'phone', 'province', 'city', 'barangay', 'landmark'];
 
+    // What an agent of a distributor fills in instead.
+    private const AGENT_FIELDS = ['owner_name', 'company', 'phone', 'area'];
+
     public function __construct(private Conversations $conversations, private Places $places) {}
 
     public function show(string $token)
@@ -26,15 +29,22 @@ class ApplyFormController extends Controller
         $conversation = $this->find($token);
         $details = $conversation->details ?? [];
 
+        $filled = null;
+        if ($conversation->form_submitted_at !== null) {
+            $filled = $conversation->customer_type === 'agent'
+                ? ['owner_name' => $details['owner_name'] ?? '', 'phone' => $details['phone'] ?? '', 'company' => $details['agent_company'] ?? '', 'area' => $details['agent_area'] ?? '']
+                : array_merge(array_intersect_key($details, array_flip(self::FIELDS)), ['province' => $details['province_code'] ?? '']);
+        }
+
         return response()->json([
             'open' => $this->conversations->formOpen($conversation),
             'submitted' => $conversation->form_submitted_at !== null,
+            // Who the customer said they are (sari_sari, grocery, agent), when we know.
+            'customer_type' => $conversation->customer_type ?? Conversations::customerTypeOf($details['store_type'] ?? null),
             'store_types' => array_map(fn ($key) => ['value' => $key, 'label' => PhotoCheck::LABELS[$key]], Store::CATEGORIES),
             'provinces' => $this->places->provinces(),
             // Only what this customer typed into the form before, so they can correct it.
-            'filled' => $conversation->form_submitted_at !== null
-                ? array_merge(array_intersect_key($details, array_flip(self::FIELDS)), ['province' => $details['province_code'] ?? ''])
-                : null,
+            'filled' => $filled,
         ]);
     }
 
@@ -55,8 +65,11 @@ class ApplyFormController extends Controller
         // Tidy the typing first, so "  Aling  Nena " and "0917-123 4567" pass as they should.
         $request->merge(array_map(
             fn ($v) => is_string($v) ? trim(preg_replace('/\s+/u', ' ', $v)) : $v,
-            $request->only(self::FIELDS),
+            $request->only(array_merge(self::FIELDS, self::AGENT_FIELDS)),
         ));
+        if ($request->input('customer_type') === 'agent') {
+            return $this->submitAgent($request, $conversation);
+        }
         $data = $request->validate([
             'store_name' => ['required', 'string', 'min:2', 'max:120'],
             'store_type' => ['required', Rule::in(Store::CATEGORIES)],
@@ -91,7 +104,36 @@ class ApplyFormController extends Controller
             'phone' => $phone, 'landmark' => $data['landmark'],
         ] + $place + ['province_code' => $data['province']]);
 
-        // The bot's next message is written after this answer has gone back to the customer's phone.
+        return $this->answerAfterwards($conversation);
+    }
+
+    /** The shorter form for an agent of a distributor: no store, no address lists. */
+    private function submitAgent(Request $request, MessengerConversation $conversation)
+    {
+        $data = $request->validate([
+            'owner_name' => ['required', 'string', 'max:120', 'regex:/^\S+(\s\S+)+$/u'],
+            'company' => ['required', 'string', 'min:2', 'max:120'],
+            'phone' => ['required', 'string', 'max:30'],
+            'area' => ['required', 'string', 'min:3', 'max:200'],
+        ], [
+            'owner_name.*' => 'Ilagay po ang buong pangalan (pangalan at apelyido).',
+            'company.*' => 'Ilagay po ang pangalan ng company ninyo.',
+            'phone.*' => self::PHONE_HELP,
+            'area.*' => 'Ilagay po ang lugar na sakop ninyo.',
+        ]);
+        $phone = self::mobile($data['phone']);
+        if ($phone === null) {
+            throw ValidationException::withMessages(['phone' => self::PHONE_HELP]);
+        }
+
+        $this->conversations->agentFormSubmitted($conversation, ['phone' => $phone] + $data);
+
+        return $this->answerAfterwards($conversation);
+    }
+
+    /** The bot's next message is written after this answer has gone back to the customer's phone. */
+    private function answerAfterwards(MessengerConversation $conversation)
+    {
         $id = $conversation->id;
         app()->terminating(function () use ($id) {
             ignore_user_abort(true);
