@@ -50,7 +50,7 @@ return [
     // The application form the bot sends as a button (page: /apply/<the customer's own code>).
     'form' => [
         'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),
-        'button_text' => 'Pindutin po ang button sa ibaba para sagutan ang form.',
+        'button_text' => '📝 Pindutin po ang button sa ibaba para sagutan ang form. 👇',
         'button_caption' => 'Sagutan ang Form',
     ],
 
