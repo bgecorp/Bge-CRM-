@@ -289,6 +289,9 @@ class MessengerBotTest extends TestCase
         $this->assertStringContainsString("## Never say or do\n\nNo health claims.", $prompt);
         $this->assertStringNotContainsString('## Tone and language', $prompt);
         $this->assertLessThan(strpos($prompt, 'No health claims.'), strpos($prompt, 'Fixed rules.'));
+        // The owner's decision (2026-12-14): health benefits are theirs to write; no built-in rule forbids them.
+        $this->assertStringNotContainsString('Never make health or medical claims', $prompt);
+        $this->assertStringContainsString("give the benefits written in the owner's instructions below, in the owner's own words, in full", $prompt);
     }
 
     public function test_thinking_blocks_can_be_taken_out_of_a_request_for_the_one_retry(): void

@@ -72,7 +72,7 @@ export default function MessengerBotSettings() {
           What Claude follows when it answers store owners on Messenger. Fill in the short fields, and put anything longer or more
           detailed (step-by-step flows, special cases, examples) in <strong>Detailed instructions</strong> at the bottom.
           Some safety rules are built in and can’t be changed here: the bot never approves applications, changes prices,
-          makes health claims, or asks for passwords or bank details.
+          or asks for passwords or bank details. About health benefits it says only what you write here.
         </p>
         {pending > 0 && (
           <div className="bot-pending">
