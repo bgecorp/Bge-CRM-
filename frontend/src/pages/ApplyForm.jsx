@@ -235,6 +235,9 @@ export default function ApplyForm({ token }) {
         ), '11 numero, nagsisimula sa 09')}
 
         <h2 className="af-section">Address ng Tindahan</h2>
+        {/* As an address is written: house and street first, then the place (province before city before barangay, because each list depends on the one above it), and the landmark last. */}
+        {field('house', 'Unit / House / Lot Number & Building / Subdivision / Purok', <input value={form.house} onInput={set('house')} maxLength={100} autoComplete="address-line1" />, 'Halimbawa: Lot 5 Blk 2 Villa Rosa Subd., o Purok 3')}
+        {field('street', 'Street Name', <input value={form.street} onInput={set('street')} maxLength={100} autoComplete="address-line2" />, 'Halimbawa: Mabini St. Kung walang pangalan ang kalye, iwanang blangko.')}
         {field('province', 'Probinsya', (
           <select value={form.province} onChange={set('province')}>
             <option value="">Pumili</option>
@@ -253,8 +256,6 @@ export default function ApplyForm({ token }) {
             {barangays.map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
         ))}
-        {field('house', 'Unit / House / Lot Number & Building / Subdivision / Purok', <input value={form.house} onInput={set('house')} maxLength={100} autoComplete="address-line1" />, 'Halimbawa: Lot 5 Blk 2 Villa Rosa Subd., o Purok 3')}
-        {field('street', 'Street Name', <input value={form.street} onInput={set('street')} maxLength={100} autoComplete="address-line2" />, 'Halimbawa: Mabini St. Kung walang pangalan ang kalye, iwanang blangko.')}
         {field('landmark', 'Landmark', <input value={form.landmark} onInput={set('landmark')} maxLength={200} />, 'Halimbawa: tapat ng chapel, katabi ng basketball court')}
 
         {failed && <div className="af-failed" role="alert">{failed}</div>}
