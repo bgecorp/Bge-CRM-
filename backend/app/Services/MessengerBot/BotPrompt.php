@@ -25,10 +25,21 @@ class BotPrompt
     }
 
     /** The prompt for a live conversation: adds how to use the tools and what is saved so far. */
-    public static function live(array $instructions, MessengerConversation $conversation): string
+    public static function live(array $instructions, MessengerConversation $conversation, bool $formAttached = false): string
     {
-        $details = array_filter($conversation->details ?? []);
+        // The address line already holds the parts the form saves separately.
+        $details = array_diff_key(array_filter($conversation->details ?? []), array_flip(['province', 'province_code', 'city', 'barangay', 'landmark']));
+        if (isset($details['store_type'])) {
+            $details['store_type'] = (PhotoCheck::LABELS[$details['store_type']] ?? $details['store_type']).' (picked by the customer; the team confirms it)';
+        }
         $saved = $details ? implode('; ', array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($details), $details)) : 'nothing yet';
+        $button = config('messenger_bot.form.button_caption');
+        $form = match (true) {
+            $formAttached => "a button that opens the form (\"{$button}\") is sent right under your reply to this message. In this reply, greet the customer, answer what they asked in short, and ask them to tap the button and fill in the form.",
+            $conversation->form_submitted_at !== null => 'the customer filled it in; the details are saved below. Do not ask for them again. If they want to correct something, call send_form so they can open the form again.',
+            $conversation->form_sent_at !== null => "the button (\"{$button}\") was sent earlier but the customer has not filled it in yet. Kindly remind them to tap it when it fits. If they cannot find it or ask for it again, call send_form.",
+            default => 'not sent in this chat. Call send_form if the customer needs it.',
+        };
         $application = $conversation->application;
         $status = match ($application?->status) {
             null => 'not sent to the team yet',
@@ -43,16 +54,18 @@ class BotPrompt
 You are in a live chat. Your reply is sent to the customer as it is, so write only what the customer should read.
 
 How to work:
-- When the customer gives the store name, the owner's name, a mobile number or the address, save it with save_details straight away.
+- The customer gives the store name, type of store, full name, contact number and address by filling in the application form, not by answering questions in the chat. Do not ask for these one by one, even where the owner's instructions list them as questions. If the customer types any of them in the chat anyway, save it with save_details straight away.
+- When a message says "[The customer filled in the application form]", thank them and move to the next step, which is usually a picture of the store.
 - Pictures from the customer are numbered, for example "[Picture #12 from the customer:]". Look at each one. If a store picture is too dark, too close or not a store, ask kindly for a better one.
 - When you have the store name and at least one clear picture of the store, send the application with submit_application, naming the pictures by number. Send it even without a permit if the customer has none to give now; they can send it later.
-- You never decide the store type, the kit or the approval. After sending the application, say it was received and that the team will review it.
+- You never decide the store type, the kit or the approval. A store type in the saved details is only what the customer picked. After sending the application, say it was received and that the team will review it.
 - Use ask_team when the owner's instructions say to hand over, when you do not have the answer, or when the customer wants a person. Then say a team member will reply here, and keep answering whatever else you can. Never go silent and never pretend to be a person.
 - Earlier replies in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
 - Keep replies short, as in a chat.
 
 Saved for this customer so far:
 - Name on Messenger: {$name}
+- Application form: {$form}
 - Details: {$saved}
 - Application: {$status}
 TXT;

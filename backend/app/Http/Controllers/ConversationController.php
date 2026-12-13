@@ -154,6 +154,8 @@ class ConversationController extends Controller
 
         return array_merge($conversation->toArray(), [
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
+            // Opens the customer's form on this same site, so staff can see what the customer sees.
+            'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token : null,
             'server_time' => now()->toIso8601String(),
         ]);
     }

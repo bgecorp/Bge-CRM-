@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ApplyFormController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
@@ -32,6 +33,13 @@ Route::post('/web-orders', [WebOrderController::class, 'store'])->middleware('th
 
 // Public: ManyChat posts each Messenger message here. The shared secret in the request is the check.
 Route::post('/manychat/incoming', ManyChatIncomingController::class)->middleware('throttle:600,1');
+
+// Public: the application form a customer opens from the bot's button in Messenger.
+// The long random code in the link is the check. The per-minute limits are roomy because many
+// phones on one mobile network share a single internet address. Each limit counts on its own.
+Route::get('/apply/places/{province}', [ApplyFormController::class, 'places'])->middleware('throttle:240,1,apply-places');
+Route::get('/apply/{token}', [ApplyFormController::class, 'show'])->middleware('throttle:120,1,apply-show');
+Route::post('/apply/{token}', [ApplyFormController::class, 'submit'])->middleware('throttle:30,1,apply-submit');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);

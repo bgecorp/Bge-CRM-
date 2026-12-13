@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class MessengerConversation extends Model
 {
     protected $fillable = [
-        'channel', 'external_id', 'customer_name', 'chat_url', 'details', 'needs_human', 'human_reason', 'bot_paused',
+        'channel', 'external_id', 'customer_name', 'chat_url', 'form_token', 'form_sent_at', 'form_submitted_at', 'details', 'needs_human', 'human_reason', 'bot_paused',
         'last_customer_at', 'last_staff_at', 'last_bot_at', 'answer_due_at', 'answering_at', 'bot_error', 'store_application_id',
     ];
 
@@ -16,9 +16,10 @@ class MessengerConversation extends Model
         'details' => 'array', 'needs_human' => 'boolean', 'bot_paused' => 'boolean',
         'last_customer_at' => 'datetime', 'last_staff_at' => 'datetime', 'last_bot_at' => 'datetime',
         'answer_due_at' => 'datetime', 'answering_at' => 'datetime',
+        'form_sent_at' => 'datetime', 'form_submitted_at' => 'datetime',
     ];
 
-    protected $hidden = ['external_id', 'answering_at'];
+    protected $hidden = ['external_id', 'answering_at', 'form_token'];
 
     public function messages()
     {

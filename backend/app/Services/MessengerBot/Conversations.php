@@ -4,6 +4,7 @@ namespace App\Services\MessengerBot;
 
 use App\Models\MessengerConversation;
 use App\Models\MessengerMessage;
+use App\Models\Store;
 use App\Models\StoreApplication;
 use App\Services\Assistant\ClaudeClient;
 use App\Services\CrmSettings;
@@ -26,6 +27,9 @@ class Conversations
     private const EXTENSIONS = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
     private const DETAIL_KEYS = ['store_name', 'owner_name', 'phone', 'address'];
+
+    /** Set by the send_form tool while a reply is being written: attach the form button to it. */
+    private bool $formAsked = false;
 
     public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings, private ManyChatSettings $manychat) {}
 
@@ -156,8 +160,11 @@ class Conversations
 
         $lastSeen = (int) $conversation->messages()->max('id');
         $error = null;
+        // The first reply to a customer whose details are not in yet carries the form button.
+        $offerForm = $this->formDue($conversation);
+        $this->formAsked = false;
         try {
-            $reply = $this->reply($conversation);
+            $reply = $this->reply($conversation, $offerForm);
         } catch (RuntimeException $e) {
             Log::warning('Messenger bot could not reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
             $error = mb_substr($e->getMessage(), 0, 500);
@@ -165,7 +172,12 @@ class Conversations
         }
 
         $conversation->refresh();
-        $this->store($conversation, 'bot', $reply);
+        $formUrl = null;
+        if (! $error && ($offerForm || $this->formAsked) && $this->formOpen($conversation)) {
+            $conversation->update(['form_token' => $conversation->form_token ?: Str::random(40), 'form_sent_at' => now()]);
+            $formUrl = $this->formUrl($conversation);
+        }
+        $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null);
         $newer = $conversation->messages()->where('sender', 'customer')->where('id', '>', $lastSeen)->exists();
         $conversation->update(array_merge([
             'last_bot_at' => now(),
@@ -175,7 +187,7 @@ class Conversations
             'bot_error' => $error,
         ], $error ? ['needs_human' => true, 'human_reason' => 'The bot could not reply, so it sent the standard holding message.'] : []));
 
-        $this->deliver($conversation, $reply);
+        $this->deliver($conversation, $reply, $formUrl);
 
         return true;
     }
@@ -192,6 +204,51 @@ class Conversations
         return $pending->count();
     }
 
+    /** The form can be filled in (again) until the team has decided the application. */
+    public function formOpen(MessengerConversation $conversation): bool
+    {
+        $application = $conversation->application;
+
+        return $application === null || $application->status === 'new';
+    }
+
+    public function formUrl(MessengerConversation $conversation): string
+    {
+        return config('messenger_bot.form.base_url').'/'.$conversation->form_token;
+    }
+
+    /** True until the button has gone out once, for a customer whose details are still missing. */
+    private function formDue(MessengerConversation $conversation): bool
+    {
+        return in_array($conversation->channel, ['test', 'manychat'], true)
+            && $conversation->form_sent_at === null && $conversation->form_submitted_at === null
+            && $this->formOpen($conversation)
+            && array_diff(self::DETAIL_KEYS, array_keys(array_filter($conversation->details ?? []))) !== [];
+    }
+
+    /**
+     * The customer sent the form. The details are saved, an application still waiting for the
+     * team is brought up to date, and the bot is told, so it can ask for what comes next.
+     *
+     * @param  array{store_name: string, store_type: string, owner_name: string, phone: string, province: string, city: string, barangay: string, landmark: string}  $form
+     */
+    public function formSubmitted(MessengerConversation $conversation, array $form): void
+    {
+        $form['address'] = "{$form['landmark']}, Brgy. {$form['barangay']}, {$form['city']}, {$form['province']}";
+        $conversation->update(['details' => array_merge($conversation->details ?? [], $form), 'form_submitted_at' => now()]);
+
+        $application = $conversation->application;
+        if ($application && $application->status === 'new') {
+            $application->update([
+                'store_name' => $form['store_name'], 'owner_name' => $form['owner_name'], 'phone' => $form['phone'],
+                'address' => $form['address'], 'stated_category' => $form['store_type'],
+            ]);
+        }
+
+        $type = PhotoCheck::LABELS[$form['store_type']] ?? $form['store_type'];
+        $this->customerMessage($conversation, "[The customer filled in the application form]\nStore: {$form['store_name']}\nType of store: {$type}\nFull name: {$form['owner_name']}\nContact number: {$form['phone']}\nAddress: {$form['address']}");
+    }
+
     public function delete(MessengerConversation $conversation): void
     {
         Storage::disk('local')->deleteDirectory("conversations/{$conversation->id}");
@@ -199,7 +256,7 @@ class Conversations
     }
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */
-    private function deliver(MessengerConversation $conversation, string $text): void
+    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null): void
     {
         if ($conversation->channel === 'test') {
             return;
@@ -210,7 +267,12 @@ class Conversations
             return;
         }
         try {
-            $this->manyChatClient()->sendText((string) $conversation->external_id, $text);
+            $client = $this->manyChatClient();
+            $client->sendText((string) $conversation->external_id, $text);
+            if ($formUrl !== null) {
+                $form = config('messenger_bot.form');
+                $client->sendButton((string) $conversation->external_id, $form['button_text'], $form['button_caption'], $formUrl);
+            }
         } catch (RuntimeException $e) {
             // The reply is saved here but the customer did not get it: a person must step in.
             Log::warning('ManyChat could not deliver the reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
@@ -236,7 +298,7 @@ class Conversations
         return new ManyChatClient($key);
     }
 
-    private function store(MessengerConversation $conversation, string $sender, ?string $text, ?array $image = null, ?string $externalId = null): MessengerMessage
+    private function store(MessengerConversation $conversation, string $sender, ?string $text, ?array $image = null, ?string $externalId = null, bool $hasForm = false): MessengerMessage
     {
         $text = $text !== null && trim($text) !== '' ? mb_substr(trim($text), 0, 5000) : null;
         $path = null;
@@ -254,12 +316,12 @@ class Conversations
 
         return $conversation->messages()->create([
             'sender' => $sender, 'text' => $text, 'image_path' => $path,
-            'image_media_type' => $image['media_type'] ?? null, 'external_id' => $externalId,
+            'image_media_type' => $image['media_type'] ?? null, 'has_form' => $hasForm, 'external_id' => $externalId,
         ]);
     }
 
     /** One turn of the bot: Claude reads the chat, may use its tools, and writes the reply. */
-    private function reply(MessengerConversation $conversation): string
+    private function reply(MessengerConversation $conversation, bool $formAttached = false): string
     {
         $client = $this->client();
         $cfg = config('messenger_bot.conversation');
@@ -272,7 +334,7 @@ class Conversations
 
         for ($step = 0; $step < $cfg['max_steps']; $step++) {
             // The system prompt is rebuilt each step so it shows what the tools just saved.
-            $result = $client->send(BotPrompt::live($instructions, $conversation->refresh()), self::tools(), $messages, $options);
+            $result = $client->send(BotPrompt::live($instructions, $conversation->refresh(), $formAttached || $this->formAsked), self::tools(), $messages, $options);
             $content = $result['content'];
             $calls = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
 
@@ -351,6 +413,7 @@ class Conversations
                 'save_details' => $this->toolSaveDetails($conversation, $input),
                 'submit_application' => $this->toolSubmit($conversation, $input),
                 'ask_team' => $this->toolAskTeam($conversation, $input),
+                'send_form' => $this->toolSendForm($conversation),
                 default => throw new RuntimeException("Unknown tool: {$name}"),
             }, false];
         } catch (RuntimeException $e) {
@@ -412,6 +475,7 @@ class Conversations
             'phone' => $details['phone'] ?? null,
             'address' => $details['address'] ?? null,
             'messenger_url' => $conversation->chat_url,
+            'stated_category' => in_array($details['store_type'] ?? null, Store::CATEGORIES, true) ? $details['store_type'] : null,
             'external_id' => "conversation:{$conversation->id}",
             'notes' => "From Messenger conversation #{$conversation->id}.",
         ], $photos, $permit, 'messenger');
@@ -427,6 +491,16 @@ class Conversations
         $conversation->update(['needs_human' => true, 'human_reason' => $reason !== '' ? $reason : 'The bot asked for a team member.']);
 
         return 'The team has been alerted. Tell the customer honestly that a team member will reply here, and keep helping with anything else you can.';
+    }
+
+    private function toolSendForm(MessengerConversation $conversation): string
+    {
+        if (! $this->formOpen($conversation)) {
+            throw new RuntimeException('The team already decided this application, so the form is closed. Say the team will follow up.');
+        }
+        $this->formAsked = true;
+
+        return 'The form button ("'.config('messenger_bot.form.button_caption').'") will be sent right under your reply. Ask the customer to tap it and fill in the form.';
     }
 
     public static function tools(): array
@@ -451,6 +525,11 @@ class Conversations
                     'store_pictures' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Numbers of the pictures that show the store (front, inside, shelves)'],
                     'permit_picture' => ['type' => 'integer', 'description' => 'Number of the picture that shows the business permit or ID, if one was sent'],
                 ]],
+            ],
+            [
+                'name' => 'send_form',
+                'description' => 'Send the application form button again, under your reply. Use it when the customer asks for the form, cannot find the button, or wants to correct what they filled in. The first reply to a new customer already carries the button, so do not call it then.',
+                'inputSchema' => ['type' => 'object', 'properties' => new \stdClass],
             ],
             [
                 'name' => 'ask_team',

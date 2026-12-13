@@ -37,6 +37,22 @@ class ManyChatClient
         }
     }
 
+    /** Sends a short message with one button that opens a web page inside Messenger. */
+    public function sendButton(string $subscriberId, string $text, string $caption, string $url): void
+    {
+        $this->call('post', '/fb/sending/sendContent', [
+            'subscriber_id' => (int) $subscriberId,
+            'data' => ['version' => 'v2', 'content' => [
+                'messages' => [[
+                    // Messenger allows 640 characters of text above a button, and 20 on the button.
+                    'type' => 'text', 'text' => mb_substr($text, 0, 640),
+                    'buttons' => [['type' => 'url', 'caption' => mb_substr($caption, 0, 20), 'url' => $url, 'webview_size' => 'full']],
+                ]],
+                'actions' => [], 'quick_replies' => [],
+            ]],
+        ]);
+    }
+
     /** @return list<string> */
     public static function split(string $text): array
     {

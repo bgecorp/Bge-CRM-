@@ -8,7 +8,9 @@ class MessengerMessage extends Model
 {
     public const UPDATED_AT = null;
 
-    protected $fillable = ['messenger_conversation_id', 'sender', 'text', 'image_path', 'image_media_type', 'external_id'];
+    protected $fillable = ['messenger_conversation_id', 'sender', 'text', 'image_path', 'image_media_type', 'has_form', 'external_id'];
+
+    protected $casts = ['has_form' => 'boolean'];
 
     protected $hidden = ['image_path', 'external_id'];
 

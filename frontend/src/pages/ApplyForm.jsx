@@ -1,0 +1,190 @@
+import { useEffect, useRef, useState } from 'react';
+import { API_BASE } from '../api.js';
+
+const PHONE_HELP = 'Ilagay po ang tamang cellphone number: 11 numero na nagsisimula sa 09 (halimbawa 09171234567).';
+const EMPTY = { store_name: '', store_type: '', owner_name: '', phone: '', province: '', city: '', barangay: '', landmark: '' };
+
+/** A Philippine mobile number as 09XXXXXXXXX, or null. Same rule as the server. */
+export function mobile(typed) {
+  const value = typed.trim();
+  if (!/^\+?[0-9 ()\-.]+$/.test(value)) return null;
+  let digits = value.replace(/[^0-9]/g, '');
+  if (value.startsWith('+') && !digits.startsWith('63')) return null;
+  if (digits.length === 12 && digits.startsWith('639')) digits = `0${digits.slice(2)}`;
+  return /^09[0-9]{9}$/.test(digits) ? digits : null;
+}
+
+async function call(path, body) {
+  const res = await fetch(API_BASE + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.message || 'May problema po sa koneksyon. Pakisubukan ulit.'), { status: res.status, errors: data.errors || {} });
+  return data;
+}
+
+/** What each box still needs, in the customer's words. Empty object = ready to send. */
+function check(form) {
+  const e = {};
+  if (form.store_name.trim().length < 2) e.store_name = 'Ilagay po ang pangalan ng tindahan.';
+  if (!form.store_type) e.store_type = 'Pumili po ng klase ng tindahan.';
+  if (!/^\S+(\s+\S+)+$/.test(form.owner_name.trim())) e.owner_name = 'Ilagay po ang buong pangalan (pangalan at apelyido).';
+  if (!mobile(form.phone)) e.phone = PHONE_HELP;
+  if (!form.province) e.province = 'Pumili po ng probinsya.';
+  if (!form.city) e.city = 'Pumili po ng city o municipality.';
+  if (!form.barangay) e.barangay = 'Pumili po ng barangay.';
+  if (form.landmark.trim().length < 3) e.landmark = 'Ilagay po ang landmark na malapit sa tindahan.';
+  return e;
+}
+
+export default function ApplyForm({ token }) {
+  const [info, setInfo] = useState(null);
+  const [problem, setProblem] = useState('');
+  const [form, setForm] = useState(EMPTY);
+  const [cities, setCities] = useState(null); // null = not loaded for the chosen province
+  const [errors, setErrors] = useState({});
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState('');
+  const [done, setDone] = useState(false);
+  const top = useRef(null);
+
+  useEffect(() => { document.title = 'LongLife Free Packs Application Form'; }, []);
+
+  useEffect(() => {
+    call(`/apply/${token}`)
+      .then((d) => { setInfo(d); if (d.filled) setForm({ ...EMPTY, ...d.filled }); })
+      .catch((e) => setProblem(e.status === 404 ? 'Hindi po mabuksan ang form na ito. Pakibuksan ulit mula sa button sa Messenger.' : e.message));
+  }, [token]);
+
+  // The cities and barangays of the chosen province.
+  useEffect(() => {
+    if (!form.province) { setCities(null); return undefined; }
+    let current = true;
+    setCities(null);
+    call(`/apply/places/${form.province}`)
+      .then((d) => { if (current) setCities(d.cities); })
+      .catch(() => { if (current) setFailed('Hindi po na-load ang listahan ng lugar. Pakisubukan ulit.'); });
+    return () => { current = false; };
+  }, [form.province]);
+
+  const set = (key) => (e) => {
+    const value = e.target.value;
+    setForm((f) => ({
+      ...f,
+      [key]: value,
+      // A new province or city empties what was picked under the old one.
+      ...(key === 'province' ? { city: '', barangay: '' } : {}),
+      ...(key === 'city' ? { barangay: '' } : {}),
+    }));
+    setErrors((old) => ({ ...old, [key]: undefined }));
+    setFailed('');
+  };
+
+  async function submit(e) {
+    e.preventDefault();
+    const found = check(form);
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      setFailed('May kulang o mali pa po. Pakitingnan ang mga naka-pula.');
+      document.querySelector('.af-field.bad')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    setSending(true);
+    setFailed('');
+    try {
+      await call(`/apply/${token}`, form);
+      setDone(true);
+      top.current?.scrollIntoView();
+    } catch (err) {
+      const fromServer = Object.fromEntries(Object.entries(err.errors || {}).map(([k, v]) => [k, v[0]]));
+      setErrors(fromServer);
+      setFailed(Object.keys(fromServer).length > 0 ? 'May kulang o mali pa po. Pakitingnan ang mga naka-pula.' : err.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const barangays = cities?.find((c) => c.name === form.city)?.barangays || [];
+  const field = (key, label, input, hint) => (
+    <label className={`af-field ${errors[key] ? 'bad' : ''}`}>
+      <span className="af-label">{label}</span>
+      {input}
+      {errors[key] ? <span className="af-error" role="alert">{errors[key]}</span> : hint && <span className="af-hint">{hint}</span>}
+    </label>
+  );
+
+  let body;
+  if (problem) {
+    body = <p className="af-message">{problem}</p>;
+  } else if (!info) {
+    body = <p className="af-message af-muted">Binubuksan ang form…</p>;
+  } else if (done) {
+    body = (
+      <div className="af-done">
+        <div className="af-check" aria-hidden="true">✓</div>
+        <h2>Salamat po!</h2>
+        <p>Natanggap na namin ang detalye ng tindahan ninyo.</p>
+        <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger para ituloy ang application.</p>
+      </div>
+    );
+  } else if (!info.open) {
+    body = <p className="af-message">Na-review na po ng team ang application na ito. I-message po kami sa Messenger kung may babaguhin.</p>;
+  } else {
+    body = (
+      <form onSubmit={submit} noValidate>
+        {info.submitted && <p className="af-note">Nasagutan n’yo na po ito. Pwede n’yong baguhin ang detalye at i-submit ulit.</p>}
+
+        {field('store_name', 'Pangalan ng Tindahan', <input value={form.store_name} onChange={set('store_name')} maxLength={120} autoComplete="organization" />)}
+        {field('store_type', 'Klase ng Tindahan', (
+          <select value={form.store_type} onChange={set('store_type')}>
+            <option value="">Pumili</option>
+            {info.store_types.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+          </select>
+        ))}
+        {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onChange={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
+        {field('phone', 'Contact Number', (
+          <input value={form.phone} onChange={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="09XXXXXXXXX" />
+        ), '11 numero, nagsisimula sa 09')}
+
+        <h2 className="af-section">Address ng Tindahan</h2>
+        {field('province', 'Probinsya', (
+          <select value={form.province} onChange={set('province')}>
+            <option value="">Pumili</option>
+            {info.provinces.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+          </select>
+        ))}
+        {field('city', 'City / Municipality', (
+          <select value={form.city} onChange={set('city')} disabled={!cities}>
+            <option value="">{!form.province ? 'Pumili muna ng probinsya' : cities ? 'Pumili' : 'Nilo-load…'}</option>
+            {(cities || []).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        ))}
+        {field('barangay', 'Barangay', (
+          <select value={form.barangay} onChange={set('barangay')} disabled={!form.city}>
+            <option value="">{form.city ? 'Pumili' : 'Pumili muna ng city o municipality'}</option>
+            {barangays.map((b) => <option key={b} value={b}>{b}</option>)}
+          </select>
+        ))}
+        {field('landmark', 'Landmark', <input value={form.landmark} onChange={set('landmark')} maxLength={200} />, 'Halimbawa: tapat ng chapel, katabi ng basketball court')}
+
+        {failed && <div className="af-failed" role="alert">{failed}</div>}
+        <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>
+        <p className="af-privacy">Gagamitin lang po ng BGE Corporation ang detalyeng ito para sa application ninyo. <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
+      </form>
+    );
+  }
+
+  return (
+    <div className="af-page" ref={top}>
+      <main className="af-card">
+        <header className="af-head">
+          <img src="/longlife-logo.png" alt="LongLife" width="640" height="149" />
+          <h1>Free Packs Application Form</h1>
+        </header>
+        {body}
+      </main>
+    </div>
+  );
+}

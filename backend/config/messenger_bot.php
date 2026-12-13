@@ -47,6 +47,13 @@ return [
         'max_bot_replies_per_day' => 80,
     ],
 
+    // The application form the bot sends as a button (page: /apply/<the customer's own code>).
+    'form' => [
+        'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),
+        'button_text' => 'Pindutin po ang button sa ibaba para sagutan ang form.',
+        'button_caption' => 'Sagutan ang Form',
+    ],
+
     // Longest text allowed in each short field, and in the detailed instructions.
     'section_max_chars' => 4000,
     'detailed_max_chars' => 60000,

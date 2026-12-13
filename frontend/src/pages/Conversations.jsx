@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ImagePlus } from 'lucide-react';
 import { API_BASE, api, qs } from '../api.js';
 import { getToken } from '../auth.js';
+import { CATEGORY_LABELS } from '../format.js';
 import { Badge, ConfirmDelete, Empty, Loading, Modal, PageHeader, Panel, useApi } from '../components.jsx';
 import { prepare } from './PhotoCheckPanel.jsx';
 
@@ -261,7 +262,13 @@ function Chat({ id, onClose }) {
       )}
       {c.details && Object.keys(c.details).length > 0 && (
         <div className="conv-note muted small">
-          Saved by the bot: {['store_name', 'owner_name', 'phone', 'address'].filter((k) => c.details[k]).map((k) => `${k.replace('_', ' ')}: ${c.details[k]}`).join(' · ')}
+          Saved details: {['store_name', 'store_type', 'owner_name', 'phone', 'address'].filter((k) => c.details[k]).map((k) => `${k.replace('_', ' ')}: ${k === 'store_type' ? (CATEGORY_LABELS[c.details[k]] || c.details[k]) : c.details[k]}`).join(' · ')}
+        </div>
+      )}
+      {c.form_sent_at && (
+        <div className="conv-note muted small">
+          Application form: {c.form_submitted_at ? `filled in by the customer, ${when(c.form_submitted_at)}` : `button sent ${when(c.form_sent_at)}, not filled in yet`}.
+          {c.form_path && <> <a href={c.form_path} target="_blank" rel="noopener noreferrer">Open the customer’s form</a></>}
         </div>
       )}
 
@@ -272,6 +279,7 @@ function Chat({ id, onClose }) {
             <div className="conv-who">{SENDER[m.sender]} · {when(m.created_at)}</div>
             {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} />}
             {m.text}
+            {m.has_form && <div className="conv-form-button">Sent with the button “Sagutan ang Form”</div>}
           </div>
         ))}
         {answering && <div className="muted small">The bot is typing…</div>}

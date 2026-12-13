@@ -187,6 +187,7 @@ function Review({ id, onClose, onChanged }) {
             <dt>Owner</dt><dd>{a.owner_name || '-'}</dd>
             <dt>Mobile</dt><dd>{a.phone || '-'}</dd>
             <dt>Address</dt><dd>{a.address || '-'}</dd>
+            {a.stated_category && (<><dt>Type the customer picked</dt><dd>{CATEGORY_LABELS[a.stated_category] || a.stated_category}</dd></>)}
             <dt>Received</dt><dd>{when(a.created_at)} · {SOURCE[a.source] || a.source}</dd>
             {a.messenger_url && (<><dt>Chat</dt><dd><a href={a.messenger_url} target="_blank" rel="noreferrer">Open chat</a></dd></>)}
             {a.notes && (<><dt>Notes</dt><dd>{a.notes}</dd></>)}

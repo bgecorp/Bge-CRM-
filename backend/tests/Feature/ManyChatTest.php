@@ -58,6 +58,8 @@ class ManyChatTest extends TestCase
         {
             public array $sent = [];
 
+            public array $buttons = [];
+
             public bool $fail = false;
 
             public function page(): array
@@ -75,6 +77,14 @@ class ManyChatTest extends TestCase
                     throw new RuntimeException('ManyChat error: Subscriber does not exist');
                 }
                 $this->sent[] = [$subscriberId, $text];
+            }
+
+            public function sendButton(string $subscriberId, string $text, string $caption, string $url): void
+            {
+                if ($this->fail) {
+                    throw new RuntimeException('ManyChat error: Subscriber does not exist');
+                }
+                $this->buttons[] = [$subscriberId, $caption, $url];
             }
         };
         $fake->fail = $fail;
