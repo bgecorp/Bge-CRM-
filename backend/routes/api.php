@@ -8,6 +8,7 @@ use App\Http\Controllers\FollowUpController;
 use App\Http\Controllers\ManyChatChoiceController;
 use App\Http\Controllers\ManyChatController;
 use App\Http\Controllers\ManyChatIncomingController;
+use App\Http\Controllers\ManyChatTypingController;
 use App\Http\Controllers\MessengerBotController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PerformanceController;
@@ -35,6 +36,7 @@ Route::post('/web-orders', [WebOrderController::class, 'store'])->middleware('th
 // Public: ManyChat posts each Messenger message here. The shared secret in the request is the check.
 Route::post('/manychat/incoming', ManyChatIncomingController::class)->middleware('throttle:600,1');
 Route::post('/manychat/choice', ManyChatChoiceController::class)->middleware('throttle:300,1');
+Route::match(['get', 'post'], '/manychat/typing', ManyChatTypingController::class)->middleware('throttle:600,1');
 
 // Public: the application form a customer opens from the bot's button in Messenger.
 // The long random code in the link is the check. The per-minute limits are roomy because many

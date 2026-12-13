@@ -388,6 +388,10 @@ class ApplyFormTest extends TestCase
         // Anything else is refused: an unknown kind, a made-up code, a body without the code.
         $this->postJson('/api/manychat/choice', ['code' => $chat->form_token, 'type' => 'owner'])->assertNotFound();
         $this->postJson('/api/manychat/choice', ['code' => str_repeat('a', 40), 'type' => 'grocery'])->assertNotFound();
+        // The flow's "typing…" step ends on this address: it must answer "nothing to send", whatever it is sent.
+        $nothing = ['version' => 'v2', 'content' => ['messages' => [], 'actions' => [], 'quick_replies' => []]];
+        $this->postJson('/api/manychat/typing', ['id' => '123', 'last_input_text' => 'Hello'])->assertOk()->assertExactJson($nothing);
+        $this->getJson('/api/manychat/typing')->assertOk()->assertExactJson($nothing);
         $this->postJson('/api/manychat/choice', ['type' => 'agent'])->assertNotFound();
         $this->assertSame('grocery', $chat->fresh()->customer_type);
 
