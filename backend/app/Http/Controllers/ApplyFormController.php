@@ -17,7 +17,7 @@ use Illuminate\Validation\ValidationException;
  */
 class ApplyFormController extends Controller
 {
-    private const FIELDS = ['store_name', 'store_type', 'owner_name', 'phone', 'province', 'city', 'barangay', 'landmark'];
+    private const FIELDS = ['store_name', 'store_type', 'owner_name', 'phone', 'province', 'city', 'barangay', 'house', 'street', 'landmark'];
 
     // What an agent of a distributor fills in instead.
     private const AGENT_FIELDS = ['owner_name', 'company', 'phone', 'area'];
@@ -78,6 +78,10 @@ class ApplyFormController extends Controller
             'province' => ['required', 'string', 'regex:/^[0-9]{9}$/'],
             'city' => ['required', 'string', 'max:120'],
             'barangay' => ['required', 'string', 'max:120'],
+            // "Unit / House / Lot Number & Building / Subdivision / Purok": every store has at least one of these.
+            'house' => ['required', 'string', 'max:100'],
+            // Many stores in the provinces have no street name, so this one may be left empty.
+            'street' => ['nullable', 'string', 'max:100'],
             'landmark' => ['required', 'string', 'min:3', 'max:200'],
         ], [
             'store_name.*' => 'Ilagay po ang pangalan ng tindahan.',
@@ -87,6 +91,8 @@ class ApplyFormController extends Controller
             'province.*' => 'Pumili po ng probinsya.',
             'city.*' => 'Pumili po ng city o municipality.',
             'barangay.*' => 'Pumili po ng barangay.',
+            'house.*' => 'Ilagay po ang unit, house o lot number, o ang building, subdivision o purok.',
+            'street.*' => 'Paikliin po ang street name.',
             'landmark.*' => 'Ilagay po ang landmark na malapit sa tindahan.',
         ]);
 
@@ -101,7 +107,7 @@ class ApplyFormController extends Controller
 
         $this->conversations->formSubmitted($conversation, [
             'store_name' => $data['store_name'], 'store_type' => $data['store_type'], 'owner_name' => $data['owner_name'],
-            'phone' => $phone, 'landmark' => $data['landmark'],
+            'phone' => $phone, 'house' => $data['house'], 'street' => $data['street'] ?? '', 'landmark' => $data['landmark'],
         ] + $place + ['province_code' => $data['province']]);
 
         return $this->answerAfterwards($conversation);

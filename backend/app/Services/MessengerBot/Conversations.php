@@ -312,11 +312,14 @@ class Conversations
      * The customer sent the form. The details are saved, an application still waiting for the
      * team is brought up to date, and the bot is told, so it can ask for what comes next.
      *
-     * @param  array{store_name: string, store_type: string, owner_name: string, phone: string, province: string, city: string, barangay: string, landmark: string}  $form
+     * @param  array{store_name: string, store_type: string, owner_name: string, phone: string, province: string, city: string, barangay: string, house: string, street: string, landmark: string}  $form
      */
     public function formSubmitted(MessengerConversation $conversation, array $form): void
     {
-        $form['address'] = "{$form['landmark']}, Brgy. {$form['barangay']}, {$form['city']}, {$form['province']}";
+        // One line the way an address is written: house, street, barangay, city, province, then the landmark.
+        $form['address'] = implode(', ', array_filter([
+            $form['house'] ?? '', $form['street'] ?? '', "Brgy. {$form['barangay']}", $form['city'], $form['province'],
+        ]))." (Landmark: {$form['landmark']})";
         $conversation->update([
             'details' => array_merge($conversation->details ?? [], $form), 'form_submitted_at' => now(),
             'customer_type' => self::customerTypeOf($form['store_type']) ?? $conversation->customer_type,

@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { API_BASE } from '../api.js';
+/** @jsxImportSource preact */
+// This page is built with Preact, not the CRM's React: the same way of writing, in a program about
+// a tenth of the size, so the whole form fits inside its one HTML file (see vite.config.js) and
+// shows as soon as that file arrives. Nothing here may import from the CRM's own files.
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { PROVINCES } from '../phProvinces.js';
 import '../apply.css';
+
+// Same rule as api.js: the live site sets VITE_API_URL (/api); on this computer it is the local server.
+const API_BASE = import.meta.env.VITE_API_URL || `http://${window.location.hostname || '127.0.0.1'}:8000/api`;
 
 // The CRM's four store types (the same values the server accepts).
 const STORE_TYPES = [['small_sari_sari', 'Small Sari-Sari'], ['regular_sari_sari', 'Regular Sari-Sari'], ['mini_grocery', 'Mini-Grocery'], ['regular_grocery', 'Regular Grocery']];
@@ -21,7 +27,7 @@ const asked = () => {
 };
 
 const PHONE_HELP = 'Ilagay po ang tamang cellphone number: 11 numero na nagsisimula sa 09 (halimbawa 09171234567).';
-const EMPTY = { store_name: '', store_type: '', owner_name: '', phone: '', province: '', city: '', barangay: '', landmark: '', company: '', area: '' };
+const EMPTY = { store_name: '', store_type: '', owner_name: '', phone: '', province: '', city: '', barangay: '', house: '', street: '', landmark: '', company: '', area: '' };
 
 /** A Philippine mobile number as 09XXXXXXXXX, or null. Same rule as the server. */
 export function mobile(typed) {
@@ -59,6 +65,7 @@ function check(form, kind) {
   if (!form.province) e.province = 'Pumili po ng probinsya.';
   if (!form.city) e.city = 'Pumili po ng city o municipality.';
   if (!form.barangay) e.barangay = 'Pumili po ng barangay.';
+  if (!form.house.trim()) e.house = 'Ilagay po ang unit, house o lot number, o ang building, subdivision o purok.';
   if (form.landmark.trim().length < 3) e.landmark = 'Ilagay po ang landmark na malapit sa tindahan.';
   return e;
 }
@@ -198,12 +205,12 @@ export default function ApplyForm({ token }) {
       <form onSubmit={submit} noValidate>
         {info.submitted && info.customer_type === 'agent' && <p className="af-note">Nasagutan n’yo na po ito. Pwede n’yong baguhin ang detalye at i-submit ulit.</p>}
 
-        {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onChange={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
-        {field('company', 'Pangalan ng Company', <input value={form.company} onChange={set('company')} maxLength={120} autoComplete="organization" />, 'Ang distributor company na kinabibilangan ninyo')}
+        {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onInput={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
+        {field('company', 'Pangalan ng Company', <input value={form.company} onInput={set('company')} maxLength={120} autoComplete="organization" />, 'Ang distributor company na kinabibilangan ninyo')}
         {field('phone', 'Contact Number', (
-          <input value={form.phone} onChange={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="09XXXXXXXXX" />
+          <input value={form.phone} onInput={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="09XXXXXXXXX" />
         ), '11 numero, nagsisimula sa 09')}
-        {field('area', 'Lugar na Sakop', <input value={form.area} onChange={set('area')} maxLength={200} />, 'Halimbawa: Quezon City at Caloocan')}
+        {field('area', 'Lugar na Sakop', <input value={form.area} onInput={set('area')} maxLength={200} />, 'Halimbawa: Quezon City at Caloocan')}
 
         {failed && <div className="af-failed" role="alert">{failed}</div>}
         <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>
@@ -215,16 +222,16 @@ export default function ApplyForm({ token }) {
       <form onSubmit={submit} noValidate>
         {info.submitted && info.customer_type !== 'agent' && <p className="af-note">Nasagutan n’yo na po ito. Pwede n’yong baguhin ang detalye at i-submit ulit.</p>}
 
-        {field('store_name', 'Pangalan ng Tindahan', <input value={form.store_name} onChange={set('store_name')} maxLength={120} autoComplete="organization" />)}
+        {field('store_name', 'Pangalan ng Tindahan', <input value={form.store_name} onInput={set('store_name')} maxLength={120} autoComplete="organization" />)}
         {field('store_type', 'Klase ng Tindahan', (
           <select value={form.store_type} onChange={set('store_type')}>
             <option value="">Pumili</option>
             {STORE_TYPES.filter(([value]) => shown.types.includes(value)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         ))}
-        {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onChange={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
+        {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onInput={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
         {field('phone', 'Contact Number', (
-          <input value={form.phone} onChange={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="09XXXXXXXXX" />
+          <input value={form.phone} onInput={set('phone')} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="09XXXXXXXXX" />
         ), '11 numero, nagsisimula sa 09')}
 
         <h2 className="af-section">Address ng Tindahan</h2>
@@ -246,7 +253,9 @@ export default function ApplyForm({ token }) {
             {barangays.map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
         ))}
-        {field('landmark', 'Landmark', <input value={form.landmark} onChange={set('landmark')} maxLength={200} />, 'Halimbawa: tapat ng chapel, katabi ng basketball court')}
+        {field('house', 'Unit / House / Lot Number & Building / Subdivision / Purok', <input value={form.house} onInput={set('house')} maxLength={100} autoComplete="address-line1" />, 'Halimbawa: Lot 5 Blk 2 Villa Rosa Subd., o Purok 3')}
+        {field('street', 'Street Name', <input value={form.street} onInput={set('street')} maxLength={100} autoComplete="address-line2" />, 'Halimbawa: Mabini St. Kung walang pangalan ang kalye, iwanang blangko.')}
+        {field('landmark', 'Landmark', <input value={form.landmark} onInput={set('landmark')} maxLength={200} />, 'Halimbawa: tapat ng chapel, katabi ng basketball court')}
 
         {failed && <div className="af-failed" role="alert">{failed}</div>}
         <button className="af-submit" type="submit" disabled={sending}>{sending ? 'Sine-send…' : 'I-submit ang Form'}</button>

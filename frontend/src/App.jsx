@@ -23,7 +23,6 @@ import Applications from './pages/Applications.jsx';
 import Conversations from './pages/Conversations.jsx';
 import Accounts from './pages/Accounts.jsx';
 import LoginActivity from './pages/LoginActivity.jsx';
-import ApplyForm from './pages/ApplyForm.jsx';
 import Legal from './pages/Legal.jsx';
 
 // `admin: true` items are for the super admin only.
@@ -80,8 +79,8 @@ export default function App() {
   // Public legal pages open the same way whether or not staff are signed in.
   if (pathname === '/privacy' || pathname === '/terms') return <Legal page={pathname.slice(1)} />;
 
-  // The application form a customer opens from the bot's button in Messenger.
-  if (pathname.startsWith('/apply/')) return <ApplyForm token={pathname.slice('/apply/'.length).replace(/\/+$/, '')} />;
+  // The customer's application form (/apply/<code>) is not part of this program: it is its own
+  // small page, apply.html, which the server sends for that address (see .htaccess and vite.config.js).
 
   // The sign-in page always opens at /login, even when signed in (handy for checking it).
   if (pathname === '/login') {

@@ -23,7 +23,8 @@ class ApplyFormTest extends TestCase
     // Real places from the list: Metro Manila > Quezon City > Bagong Pag-asa.
     private const GOOD = [
         'store_name' => 'Nena Store', 'store_type' => 'regular_sari_sari', 'owner_name' => 'Nena Cruz', 'phone' => '0917 123 4567',
-        'province' => '130000000', 'city' => 'Quezon City', 'barangay' => 'Bagong Pag-asa', 'landmark' => 'Tapat ng chapel',
+        'province' => '130000000', 'city' => 'Quezon City', 'barangay' => 'Bagong Pag-asa',
+        'house' => 'Lot 5 Blk 2 Villa Rosa Subd.', 'street' => 'Mabini St.', 'landmark' => 'Tapat ng chapel',
     ];
 
     private string $secret;
@@ -222,7 +223,8 @@ class ApplyFormTest extends TestCase
         $this->assertSame('regular_sari_sari', $chat->details['store_type']);
         $this->assertSame('Nena Cruz', $chat->details['owner_name']);
         $this->assertSame('09171234567', $chat->details['phone']);
-        $this->assertSame('Tapat ng chapel, Brgy. Bagong Pag-asa, Quezon City, Metro Manila', $chat->details['address']);
+        $this->assertSame('Lot 5 Blk 2 Villa Rosa Subd., Mabini St., Brgy. Bagong Pag-asa, Quezon City, Metro Manila (Landmark: Tapat ng chapel)', $chat->details['address']);
+        $this->assertSame(['Lot 5 Blk 2 Villa Rosa Subd.', 'Mabini St.'], [$chat->details['house'], $chat->details['street']]);
         // A Regular Sari-Sari store makes them a sari-sari store owner, whichever button they tapped.
         $this->assertSame('sari_sari', $chat->customer_type);
         $this->assertSame(['Metro Manila', 'Quezon City', 'Bagong Pag-asa'], [$chat->details['province'], $chat->details['city'], $chat->details['barangay']]);
@@ -260,6 +262,8 @@ class ApplyFormTest extends TestCase
         $this->submit($path, ['store_type' => 'supermarket'])->assertStatus(422)->assertJsonValidationErrors('store_type');
         $this->submit($path, ['owner_name' => 'Nena'])->assertStatus(422)->assertJsonValidationErrors('owner_name');
         $this->submit($path, ['landmark' => ''])->assertStatus(422)->assertJsonValidationErrors('landmark');
+        $this->submit($path, ['house' => ''])->assertStatus(422)
+            ->assertJsonPath('errors.house.0', 'Ilagay po ang unit, house o lot number, o ang building, subdivision o purok.');
         // The three places must belong together and come from the list.
         $this->submit($path, ['barangay' => 'Hindi Totoo'])->assertStatus(422)->assertJsonValidationErrors('barangay');
         $this->submit($path, ['city' => 'Cebu City'])->assertStatus(422)->assertJsonValidationErrors('barangay');
@@ -314,7 +318,7 @@ class ApplyFormTest extends TestCase
         $this->assertSame('regular_sari_sari', $application->stated_category);
         $this->assertNull($application->category);
         $this->assertSame('09171234567', $application->phone);
-        $this->assertSame('Tapat ng chapel, Brgy. Bagong Pag-asa, Quezon City, Metro Manila', $application->address);
+        $this->assertSame('Lot 5 Blk 2 Villa Rosa Subd., Mabini St., Brgy. Bagong Pag-asa, Quezon City, Metro Manila (Landmark: Tapat ng chapel)', $application->address);
 
         // The customer corrects the form while the team has not decided yet.
         $this->submit($path, ['store_type' => 'mini_grocery', 'phone' => '09181234567'])->assertOk();
@@ -453,6 +457,21 @@ class ApplyFormTest extends TestCase
         $chat->refresh();
         $this->assertTrue($chat->needs_human);
         $this->assertNull($chat->answer_due_at);
+    }
+
+    public function test_a_store_with_no_street_name_can_leave_it_empty(): void
+    {
+        $manychat = $this->fakeManyChat();
+        $this->fakeClaude(['Hello po!', 'Salamat po!']);
+        $path = $this->chatWithForm($manychat);
+
+        $this->submit($path, ['house' => '  Purok  3 ', 'street' => ''])->assertOk();
+
+        $chat = MessengerConversation::sole();
+        $this->assertSame('Purok 3, Brgy. Bagong Pag-asa, Quezon City, Metro Manila (Landmark: Tapat ng chapel)', $chat->details['address']);
+        $this->assertSame('', $chat->details['street']);
+        // The form shows their answers again when they reopen it.
+        $this->getJson($path)->assertOk()->assertJsonPath('filled.house', 'Purok 3')->assertJsonPath('filled.street', '');
     }
 
     public function test_a_tap_after_the_team_decided_does_not_reopen_the_form(): void

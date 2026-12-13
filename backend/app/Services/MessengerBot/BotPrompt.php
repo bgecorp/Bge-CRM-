@@ -28,7 +28,7 @@ class BotPrompt
     public static function live(array $instructions, MessengerConversation $conversation, bool $formAttached = false): string
     {
         // The address line already holds the parts the form saves separately.
-        $details = array_diff_key(array_filter($conversation->details ?? []), array_flip(['province', 'province_code', 'city', 'barangay', 'landmark']));
+        $details = array_diff_key(array_filter($conversation->details ?? []), array_flip(['province', 'province_code', 'city', 'barangay', 'house', 'street', 'landmark']));
         if (isset($details['store_type'])) {
             $details['store_type'] = (PhotoCheck::LABELS[$details['store_type']] ?? $details['store_type']).' (picked by the customer; the team confirms it)';
         }
