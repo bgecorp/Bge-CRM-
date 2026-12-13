@@ -27,7 +27,8 @@ body { margin: 0; }
 .af-error { display: block; margin-top: 5px; color: var(--danger); font-size: 14px; font-weight: 600; }
 .af-failed { margin: 4px 0 14px; padding: 10px 12px; border-radius: var(--radius); background: var(--danger-bg); color: var(--danger); font-weight: 600; }
 .af-note { margin: 0 0 16px; padding: 10px 12px; border-radius: var(--radius); background: var(--blue-soft); }
-.af-submit { width: 100%; min-height: 52px; border: 0; border-radius: var(--radius); background: var(--navy); color: #fff; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; }
+.af-submit { width: 100%; min-height: 52px; border: 0; border-radius: var(--radius); background: #dc2626; color: #fff; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; }
+.af-submit:active { background: #b91c1c; }
 .af-submit:disabled { opacity: 0.6; cursor: default; }
 .af-privacy { margin: 14px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
 .af-message { margin: 8px 0; line-height: 1.5; }
