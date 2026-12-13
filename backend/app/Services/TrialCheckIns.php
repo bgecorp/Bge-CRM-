@@ -42,10 +42,9 @@ class TrialCheckIns
         if ($application->status !== 'approved' || $application->store_id === null) {
             return;
         }
+        // An approved application is always a store's own form (a distributor agent's form makes none),
+        // so it gets its check-in even when the chat was later tagged "agent".
         $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
-        if ($conversation?->customer_type === 'agent') {
-            return; // An agent of a distributor has no store selling the free packs.
-        }
 
         $island = $this->island($application, $conversation);
         $days = (int) $this->settings->get($island === 'luzon' ? 'trial_check_in_days_luzon' : 'trial_check_in_days_vismin');

@@ -126,14 +126,16 @@ class TrialCheckInsTest extends TestCase
         $this->assertSame(0, FollowUp::count());
     }
 
-    public function test_agents_and_rejected_applications_get_none(): void
+    public function test_rejected_applications_get_none_and_a_chat_tagged_agent_still_gets_one(): void
     {
-        $this->approve($this->application('035400000', 'San Jose, Pampanga', 'agent'));
         $rejected = $this->application('035400000', 'Angeles, Pampanga');
         $this->actingAs($this->admin)->postJson("/api/applications/{$rejected->id}/decide", ['decision' => 'reject'])->assertOk();
         app(TrialCheckIns::class)->syncRecent();
-
         $this->assertSame(0, FollowUp::count());
+
+        // The store form was filled in and approved; the chat's "agent" tag does not take the reminder away.
+        $tagged = $this->approve($this->application('035400000', 'San Jose, Pampanga', 'agent'));
+        $this->assertSame(1, FollowUp::where('store_id', $tagged->store_id)->where('type', 'trial_check_in')->count());
     }
 
     public function test_the_follow_ups_page_says_until_when_a_person_may_message(): void
