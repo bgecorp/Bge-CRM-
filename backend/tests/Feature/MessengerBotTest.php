@@ -6,6 +6,7 @@ use App\Models\BotInstructionVersion;
 use App\Models\User;
 use App\Services\MessengerBot\BotInstructions;
 use App\Services\MessengerBot\BotPrompt;
+use App\Services\MessengerBot\Conversations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -204,6 +205,29 @@ class MessengerBotTest extends TestCase
 
         $this->signIn(User::REPRESENTATIVE);
         $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [$img]])->assertStatus(403);
+    }
+
+    public function test_after_the_form_a_store_owner_is_asked_for_the_store_picture_and_the_permit(): void
+    {
+        $chats = app(Conversations::class);
+        $owner = $chats->start('test', null, 'Nena Cruz');
+        $prompt = BotPrompt::live(config('messenger_bot.draft'), $owner);
+        $this->assertStringContainsString('ask for the two things still needed: a picture of the store, and a picture of the business permit. Say that an expired permit will do.', $prompt);
+        // Before the form there is nothing to remind about yet.
+        $this->assertStringContainsString("- Application: not sent to the team yet\n", $prompt."\n");
+
+        $owner->update(['form_submitted_at' => now(), 'customer_type' => 'sari_sari', 'details' => ['store_name' => 'Nena Store']]);
+        $this->assertStringContainsString(
+            '- Application: not sent to the team yet. Still needed from the customer: a picture of the store and a picture of the business permit (an expired one will do)',
+            BotPrompt::live(config('messenger_bot.draft'), $owner->fresh()),
+        );
+
+        // An agent of a distributor is never asked for them.
+        $agent = $chats->start('test', null, 'Juan Cruz');
+        $agent->update(['form_submitted_at' => now(), 'customer_type' => 'agent']);
+        $prompt = BotPrompt::live(config('messenger_bot.draft'), $agent->fresh());
+        $this->assertStringContainsString("- Application: not sent to the team yet\n", $prompt."\n");
+        $this->assertStringContainsString('Never ask an agent for store pictures or a permit', $prompt);
     }
 
     public function test_the_bot_answers_all_the_time_and_speaks_of_a_person_only_when_asked(): void

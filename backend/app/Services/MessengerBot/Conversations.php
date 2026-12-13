@@ -659,7 +659,7 @@ class Conversations
             ],
             [
                 'name' => 'submit_application',
-                'description' => 'Send the free-trial application to the team once you have the store name and at least one clear picture of the store. Pictures are named by their number, as in "[Picture #12 from the customer:]". Call it again if the customer later sends a better picture or the permit.',
+                'description' => 'Send the free-trial application to the team once you have the store name, at least one clear picture of the store and the picture of the business permit (an expired permit will do). Send it without the permit only when the customer has none to give now. Pictures are named by their number, as in "[Picture #12 from the customer:]". Call it again if the customer later sends a better picture or the permit.',
                 'inputSchema' => ['type' => 'object', 'required' => ['store_pictures'], 'properties' => [
                     'store_pictures' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Numbers of the pictures that show the store (front, inside, shelves)'],
                     'permit_picture' => ['type' => 'integer', 'description' => 'Number of the picture that shows the business permit or ID, if one was sent'],
