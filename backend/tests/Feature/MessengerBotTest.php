@@ -292,6 +292,11 @@ class MessengerBotTest extends TestCase
         // The owner's decision (2026-12-14): health benefits are theirs to write; no built-in rule forbids them.
         $this->assertStringNotContainsString('Never make health or medical claims', $prompt);
         $this->assertStringContainsString("give the benefits written in the owner's instructions below, in the owner's own words, in full", $prompt);
+        // The owner's decision (2026-12-14): the bot may answer general questions from its own knowledge when
+        // the instructions say so; only facts about LongLife itself are limited to the instructions.
+        $this->assertStringContainsString("Facts about LongLife itself come only from the owner's instructions below", $prompt);
+        $this->assertStringContainsString('do not reply that you have no details or do not want to guess', $prompt);
+        $this->assertStringNotContainsString("Use only the facts in the owner's instructions below", $prompt);
     }
 
     public function test_thinking_blocks_can_be_taken_out_of_a_request_for_the_one_retry(): void
