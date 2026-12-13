@@ -206,6 +206,30 @@ class MessengerBotTest extends TestCase
         $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [$img]])->assertStatus(403);
     }
 
+    public function test_the_bot_answers_all_the_time_and_speaks_of_a_person_only_when_asked(): void
+    {
+        $prompt = BotPrompt::build(config('messenger_bot.draft'));
+        $this->assertStringContainsString('You answer every message yourself, all the time.', $prompt);
+        $this->assertStringContainsString('The only exception is when the customer themself asks to talk to a person', $prompt);
+        // The old starting text told the bot to pass chats on and stop answering.
+        $this->assertStringNotContainsString('ipapasa ko po kayo', $prompt);
+        $this->assertStringNotContainsString('stop answering', $prompt);
+        $this->assertStringNotContainsString('hand over to a person', $prompt);
+
+        // The saved "hand over" section is brought in line, unless somebody rewrote it.
+        $old = (require database_path('migrations/2026_12_13_000020_bot_answers_all_the_time.php'))::OLD;
+        $service = app(BotInstructions::class);
+        $this->assertFalse($service->replaceUnchangedSection('handover', $old, 'NEW'));
+        $service->save($this->instructions(['handover' => "  {$old}\n"]), null);
+        $this->assertTrue($service->replaceUnchangedSection('handover', $old, config('messenger_bot.draft.handover')));
+        $this->assertSame(config('messenger_bot.draft.handover'), $service->current()['handover']);
+        $this->assertSame(2, BotInstructionVersion::count());
+
+        $service->save($this->instructions(['handover' => 'My own rule about handing over.']), null);
+        $this->assertFalse($service->replaceUnchangedSection('handover', $old, 'NEW'));
+        $this->assertSame('My own rule about handing over.', $service->current()['handover']);
+    }
+
     public function test_the_company_name_is_taken_out_of_the_saved_instructions_as_a_new_version(): void
     {
         $service = app(BotInstructions::class);

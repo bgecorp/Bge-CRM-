@@ -171,6 +171,14 @@ class Conversations
         } catch (RuntimeException $e) {
             Log::warning('Messenger bot could not reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
             $error = mb_substr($e->getMessage(), 0, 500);
+            // Often it is a passing problem (Claude busy, the connection). The message stays waiting and the
+            // every-minute job tries again; the customer is told only if it still fails after a while.
+            // (A test chat shows the problem at once, so whoever is testing sees it.)
+            if ($conversation->channel !== 'test' && $conversation->answer_due_at->gt(now()->subSeconds(config('messenger_bot.conversation.retry_seconds')))) {
+                $conversation->update(['answering_at' => null, 'bot_error' => $error]);
+
+                return false;
+            }
             $reply = config('messenger_bot.conversation.fallback_reply');
         }
 
@@ -328,7 +336,8 @@ class Conversations
 
     /**
      * An agent of a distributor sent their form. Agents do not apply for the free packs, so nothing
-     * goes to Applications: the details are saved and a person is asked to take over the chat.
+     * goes to Applications: the details are saved and the chat is flagged for the team to see.
+     * The bot keeps answering; the customer is not told about a person.
      *
      * @param  array{owner_name: string, company: string, phone: string, area: string}  $form
      */
@@ -342,7 +351,7 @@ class Conversations
             'form_submitted_at' => now(),
             'customer_type' => 'agent',
             'needs_human' => true,
-            'human_reason' => 'An agent of a distributor filled in the form. Please take over this chat.',
+            'human_reason' => 'A distributor agent filled in the form. Their details are in this chat; the bot keeps answering them.',
         ]);
 
         $this->customerMessage($conversation, "[The customer filled in the agent form]\nFull name: {$form['owner_name']}\nCompany: {$form['company']}\nContact number: {$form['phone']}\nArea covered: {$form['area']}");
@@ -614,7 +623,7 @@ class Conversations
         $reason = is_scalar($input['reason'] ?? null) ? mb_substr(trim((string) $input['reason']), 0, 500) : '';
         $conversation->update(['needs_human' => true, 'human_reason' => $reason !== '' ? $reason : 'The bot asked for a team member.']);
 
-        return 'The team has been alerted. Tell the customer honestly that a team member will reply here, and keep helping with anything else you can.';
+        return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
     }
 
     private function toolSendForm(MessengerConversation $conversation): string
@@ -660,7 +669,7 @@ class Conversations
             ],
             [
                 'name' => 'ask_team',
-                'description' => 'Alert a human team member when the owner\'s instructions say to hand over, when you cannot answer from the instructions, or when the customer asks for a person or is upset. You keep chatting after calling it.',
+                'description' => 'Leave a note for the team in their own screen. The customer does not see it and the chat is not handed over: you keep answering every message. Use it when the customer asks to talk to a person, or when the team must do something you cannot (confirm an order, act on a complaint). Do not tell the customer about it unless they asked for a person.',
                 'inputSchema' => ['type' => 'object', 'required' => ['reason'], 'properties' => [
                     'reason' => $string('One sentence for the team: what the customer needs'),
                 ]],

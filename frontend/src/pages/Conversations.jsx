@@ -99,7 +99,7 @@ function Flags({ c }) {
       {c.needs_human && <Badge tone="danger">Needs a person</Badge>}
       {c.bot_paused && <Badge tone="warning">Bot paused</Badge>}
       {c.application && <Badge tone={c.application.status === 'new' ? 'warning' : c.application.status === 'approved' ? 'ok' : 'neutral'}>Application: {c.application.status}</Badge>}
-      {!c.needs_human && !c.bot_paused && !c.application && <Badge tone="ok">Bot answering</Badge>}
+      {!c.bot_paused && !c.application && <Badge tone="ok">Bot answering</Badge>}
     </span>
   );
 }

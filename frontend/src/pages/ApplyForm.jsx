@@ -181,7 +181,7 @@ export default function ApplyForm({ token }) {
         {kind === 'agent' ? (
           <>
             <p>Natanggap na namin ang detalye ninyo.</p>
-            <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger. May team member po na sasagot sa inyo doon.</p>
+            <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger.</p>
           </>
         ) : (
           <>

@@ -408,6 +408,53 @@ class ApplyFormTest extends TestCase
         $this->assertFalse($chat->needs_human);
     }
 
+    public function test_a_failed_reply_is_tried_again_before_the_customer_is_told_anything(): void
+    {
+        $manychat = $this->fakeManyChat();
+        $down = new class
+        {
+            public function send(): array
+            {
+                throw new \RuntimeException('Claude is busy or your usage limit was reached. Wait a minute and try again.');
+            }
+        };
+        app()->instance('messenger_bot.client', $down);
+        $this->customerSays('Hello po');
+
+        // Nothing is sent yet: the message keeps waiting, and the reason is kept for staff.
+        $chat = MessengerConversation::sole();
+        $this->assertSame([], $manychat->sent);
+        $this->assertNotNull($chat->answer_due_at);
+        $this->assertNull($chat->answering_at);
+        $this->assertStringContainsString('Claude is busy', $chat->bot_error);
+        $this->assertFalse($chat->needs_human);
+
+        // A minute later Claude is back: the customer simply gets the answer.
+        $this->fakeClaude(['Hello po! Pasensya sa paghihintay.']);
+        $this->travel(60)->seconds();
+        $this->assertSame(1, app(Conversations::class)->answerDue());
+        $this->assertSame(['Hello po! Pasensya sa paghihintay.'], $manychat->sent);
+        $chat->refresh();
+        $this->assertNull($chat->bot_error);
+        $this->assertNull($chat->answer_due_at);
+        $this->assertFalse($chat->needs_human);
+
+        // If it keeps failing, the customer is told after a while, without being passed to a person.
+        app()->instance('messenger_bot.client', $down);
+        $this->customerSays('Libre po ba?');
+        $this->assertCount(1, $manychat->sent);
+        $this->travel(60)->seconds();
+        app(Conversations::class)->answerDue();
+        $this->assertCount(1, $manychat->sent);
+        $this->travel(60)->seconds();
+        app(Conversations::class)->answerDue();
+        $this->assertSame('Pasensya na po, nagka-aberya sandali ang system namin. Paki-send po ulit ng mensahe ninyo pagkalipas ng ilang minuto. Salamat po!', end($manychat->sent));
+        $this->assertStringNotContainsString('team', end($manychat->sent));
+        $chat->refresh();
+        $this->assertTrue($chat->needs_human);
+        $this->assertNull($chat->answer_due_at);
+    }
+
     public function test_a_tap_after_the_team_decided_does_not_reopen_the_form(): void
     {
         $this->fakeClaude([]);
@@ -442,7 +489,7 @@ class ApplyFormTest extends TestCase
 
     public function test_an_agent_fills_in_the_shorter_form_and_a_person_is_asked_to_take_over(): void
     {
-        $claude = $this->fakeClaude(['Hello po! Pakisagutan po ang form.', 'Salamat po! May team member po na sasagot sa inyo dito.']);
+        $claude = $this->fakeClaude(['Hello po! Pakisagutan po ang form.', 'Salamat po! Natanggap na po namin ang detalye ninyo.']);
         $manychat = $this->fakeManyChat();
         $path = $this->chatWithForm($manychat);
         $agent = ['customer_type' => 'agent', 'owner_name' => '  Ramon   Santos ', 'company' => 'RS Trading', 'phone' => '0918-765-4321', 'area' => 'Quezon City at Caloocan'];
@@ -461,14 +508,14 @@ class ApplyFormTest extends TestCase
         $this->assertSame('agent', $chat->customer_type);
         $this->assertNotNull($chat->form_submitted_at);
         $this->assertSame(['Ramon Santos', '09187654321', 'RS Trading', 'Quezon City at Caloocan'], [$chat->details['owner_name'], $chat->details['phone'], $chat->details['agent_company'], $chat->details['agent_area']]);
-        // An agent is not a free-packs application: nothing goes to Applications, a person takes over.
+        // An agent is not a free-packs application: nothing goes to Applications, the team gets a note, the bot stays.
         $this->assertNull($chat->application);
         $this->assertSame(0, StoreApplication::count());
         $this->assertTrue($chat->needs_human);
-        $this->assertSame('An agent of a distributor filled in the form. Please take over this chat.', $chat->human_reason);
+        $this->assertSame('A distributor agent filled in the form. Their details are in this chat; the bot keeps answering them.', $chat->human_reason);
         $this->assertSame("[The customer filled in the agent form]\nFull name: Ramon Santos\nCompany: RS Trading\nContact number: 09187654321\nArea covered: Quezon City at Caloocan", $chat->messages[2]->text);
         // The bot still answers, told how to treat an agent.
-        $this->assertSame('Salamat po! May team member po na sasagot sa inyo dito.', end($manychat->sent));
+        $this->assertSame('Salamat po! Natanggap na po namin ang detalye ninyo.', end($manychat->sent));
         $this->assertStringContainsString('Kind of customer: Distributor agent (their own answer)', $claude->calls[1]['system']);
         $this->assertStringContainsString('Agents of a distributor do not apply for the free packs', $claude->calls[1]['system']);
 

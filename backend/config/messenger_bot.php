@@ -34,8 +34,12 @@ return [
         'history_messages' => 40,
         'history_images' => 6,
         'max_steps' => 4,
-        // Sent when Claude cannot reply (API down, key expired), so the customer is never left with silence.
-        'fallback_reply' => 'Salamat po sa mensahe ninyo! Natanggap na po namin ito at babalikan po kayo ng aming team sa lalong madaling panahon.',
+        // When Claude cannot reply (busy, API down, key expired) the bot first tries again, for this
+        // many seconds counted from when the customer's message came in, before the customer is told anything.
+        'retry_seconds' => 90,
+        // Sent after those tries failed, so the customer is never left with silence. It does not
+        // speak of a person (the owner's rule); it asks the customer to write again, which starts the bot again.
+        'fallback_reply' => 'Pasensya na po, nagka-aberya sandali ang system namin. Paki-send po ulit ng mensahe ninyo pagkalipas ng ilang minuto. Salamat po!',
     ],
 
     // Real Messenger chats, carried by ManyChat (Settings > ManyChat connection).
@@ -43,8 +47,10 @@ return [
         // More messages than this from one customer in a minute are ignored.
         'max_messages_per_minute' => 20,
         // After this many bot replies to one customer in 24 hours the bot stops in that chat
-        // and asks for a person. It keeps one person from running up the Claude bill.
-        'max_bot_replies_per_day' => 80,
+        // and asks for a person. It only guards against one account running up the Claude bill
+        // without end; the owner wants the bot active all the time, so it is set far above what
+        // a real customer (or a day of testing) reaches.
+        'max_bot_replies_per_day' => 300,
     ],
 
     // The application form the bot sends as a button (page: /apply/<the customer's own code>).
@@ -77,7 +83,7 @@ return [
         'collect' => 'What to collect from the applicant',
         'store_types' => 'Store type guide',
         'kits' => 'Marketing kit per store type',
-        'handover' => 'When to hand the chat to a person',
+        'handover' => 'When a customer asks for a person',
         'never_say' => 'Never say or do',
         'detailed' => 'Detailed instructions',
     ],
@@ -142,12 +148,9 @@ Mini-grocery:
 Regular grocery:
 TXT,
         'handover' => <<<'TXT'
-Hand the chat to a person when:
-- the customer complains or is upset
-- they ask for a bulk order, a distributor or reseller deal, or a special price
-- they ask something these instructions do not answer
-- they ask to talk to a person
-Tell the customer: "Sandali lang po, ipapasa ko po kayo sa aming team." Then stop answering that question.
+The bot answers every message itself, all the time.
+Only when the customer asks to talk to a person, say: "Sige po, ipapaalam ko po sa aming team. May sasagot po sa inyo dito." Then keep answering their other questions.
+Do not offer to pass the chat to a person for anything else (a complaint, a bulk or reseller question, a special price, a question these instructions do not answer). Answer as best you can from these instructions.
 TXT,
         'never_say' => <<<'TXT'
 - Never say a product treats, cures or prevents any illness (cancer, diabetes, high blood pressure, etc.), even if the customer asks or the pack says so. If asked, say it is a food/beverage product and you cannot give health advice.
@@ -160,7 +163,7 @@ TXT,
 HOW A FREE-TRIAL CHAT SHOULD GO
 
 1. Greet and explain the offer in 1-2 sentences. Ask if they own or run a store.
-2. If they are not a store (a consumer who wants to buy for home use), say the free trial is for stores only, and hand over to a person for personal orders. [CONFIRM]
+2. If they are not a store (a consumer who wants to buy for home use), say the free trial is for stores only. [CONFIRM what to tell them about personal orders]
 3. Collect the details in "What to collect", one or two at a time. If they send several at once, thank them and ask only for what is still missing.
 4. Ask for the two store photos. If a photo is blurry, too dark or does not show the store, politely ask for a clearer one.
 5. Ask for the business permit. If they have no permit at all: [FILL IN what to do, for example accept a valid ID instead, with a smaller trial]
@@ -168,7 +171,7 @@ HOW A FREE-TRIAL CHAT SHOULD GO
 7. After they confirm, say: "Salamat po! Titingnan po ng aming team ang inyong application at babalikan namin kayo dito sa Messenger." Do not say when it will be approved. [FILL IN how long review usually takes, if you want to say it]
 
 EXISTING CUSTOMERS
-If they say they already got a trial or already order from us and want to reorder, take the product and number of packs (minimum 12) and hand over to a person to confirm the order.
+If they say they already got a trial or already order from us and want to reorder, take the product and number of packs (minimum 12), say the team will confirm the order, and leave a note for the team.
 TXT,
     ],
 ];

@@ -11,7 +11,7 @@ const HINTS = {
   collect: 'The details and photos the bot asks for before an application is complete.',
   store_types: 'How to tell the four store types apart from the photos.',
   kits: 'What each store type receives (tarp size, materials).',
-  handover: 'When the bot should stop and pass the chat to you or your team.',
+  handover: 'The bot answers all the time. This is what it says when a customer asks to talk to a person.',
   never_say: 'Things the bot must never say or promise.',
 };
 

@@ -52,6 +52,27 @@ class BotInstructions
      * instructions in use and saves them as a new version (earlier versions stay in the history,
      * so the old wording can be read or restored). Returns true when something was changed.
      */
+    /**
+     * Replaces one saved section with new text, as a new version, but only if the saved section
+     * still reads as $old (spacing aside). A section somebody rewrote is left alone.
+     */
+    public function replaceUnchangedSection(string $section, string $old, string $new): bool
+    {
+        $latest = $this->latest();
+        if (! $latest) {
+            return false;
+        }
+        $content = self::normalize($latest->content);
+        $squash = fn (string $text) => trim(preg_replace('/\s+/u', ' ', $text));
+        if ($squash($content[$section] ?? '') !== $squash($old)) {
+            return false;
+        }
+        $content[$section] = $new;
+        BotInstructionVersion::create(['content' => $content, 'saved_by' => null, 'restored_from' => null]);
+
+        return true;
+    }
+
     public function removeCompanyName(): bool
     {
         $latest = $this->latest();
