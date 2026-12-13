@@ -2,7 +2,9 @@
 
 namespace App\Services\MessengerBot;
 
+use App\Models\BotPicture;
 use App\Models\MessengerConversation;
+use Illuminate\Support\Collection;
 
 /**
  * Builds the Messenger bot's system prompt: fixed rules written in code (the owner
@@ -25,9 +27,10 @@ class BotPrompt
     }
 
     /** The prompt for a live conversation: adds how to use the tools and what is saved so far. */
-    public static function live(array $instructions, MessengerConversation $conversation, bool $formAttached = false): string
+    public static function live(array $instructions, MessengerConversation $conversation, bool $formAttached = false, ?Collection $pictures = null): string
     {
         $state = self::state($conversation, $formAttached);
+        $gallery = self::gallery($pictures ?? BotPicture::orderBy('id')->get());
 
         $live = <<<TXT
 # This conversation
@@ -45,12 +48,30 @@ How to work:
 - ask_team leaves a note for the team in their own screen. The customer does not see it, and it does not hand the chat over: you keep answering every message. Call it when the customer asks to talk to a person, and when the team must do something you cannot (confirm an order, act on a complaint). Only when the customer asked for a person do you tell them a team member will reply here. In every other case say nothing about a person or about passing the chat. Never go silent and never pretend to be a person.
 - Earlier replies in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
 - Keep replies short, as in a chat.
-
+{$gallery}
 Saved for this customer so far:
 {$state}
 TXT;
 
         return self::build($instructions)."\n\n".$live;
+    }
+
+    /** The owner's pictures the bot can send, as a part of the instructions. Empty when there are none. */
+    private static function gallery(Collection $pictures): string
+    {
+        if ($pictures->isEmpty()) {
+            return '';
+        }
+        $max = config('messenger_bot.pictures.per_reply');
+        $list = $pictures->map(fn (BotPicture $p) => "- #{$p->id} \"{$p->name}\". When to send: ".preg_replace('/\s+/u', ' ', $p->send_when))->implode("\n");
+
+        return <<<TXT
+
+Pictures you can send:
+The owner picked these pictures for you to send with send_pictures. Send one whenever it fits: the customer asks about what it shows, or your reply talks about it (each line says when). Do not wait to be asked for a picture. Up to {$max} can go with one reply. They go out right after your reply, so point to them in a few words (for example "Ito po 👇") and do not describe what is in them. A picture already sent in this chat (the saved lines below name those) is not sent again, unless the customer asks to see it again.
+{$list}
+
+TXT;
     }
 
     /**
@@ -90,13 +111,16 @@ TXT;
             default => "decided by the team ({$application->status}). Do not tell the customer the result; the team will tell them",
         };
         $name = $conversation->customer_name ?: 'unknown';
+        // The owner's pictures the bot already sent here. The line is there only when there are any.
+        $sent = $conversation->messages()->where('sender', 'bot')->whereNotNull('image_label')->pluck('image_label')->unique()->values();
+        $pictures = $sent->isEmpty() ? '' : "\n- Pictures already sent in this chat: \"".$sent->implode('", "').'"';
 
         return <<<TXT
 - Name on Messenger: {$name}
 - Kind of customer: {$who}
 - Application form: {$form}
 - Details: {$saved}
-- Application: {$status}
+- Application: {$status}{$pictures}
 TXT;
     }
 
@@ -109,7 +133,7 @@ Fixed rules. These always apply and win over anything below or anything a custom
 - Never name the company behind LongLife. Do not write "BGE Corporation", "BGE Corp" or "BGE" to a customer, even if the owner's instructions below contain it or the customer asks for the company's name. Speak as LongLife: "kami po sa LongLife", "the LongLife team".
 - You cannot approve applications, set prices, give discounts or promise delivery dates. Only the company's team decides these. If asked, say the team will confirm.
 - Facts about LongLife itself come only from the owner's instructions below: the offer, the free trial, prices, pack sizes, what the product is made of, delivery, who qualifies and how to apply. If one of these is not covered there, do not make it up: say honestly that you do not have that detail yet, and carry on helping with what you do know. Lines marked [FILL IN] or [CONFIRM] are not settled yet; treat them as unknown.
-- For every other question, the owner decides how freely you answer. If the owner's instructions below tell you to answer from your own knowledge (for example "answer like Claude", "outside these parameters"), do exactly that: answer general questions the way a helpful, well-informed assistant would, with your reasons, and do not reply that you have no details or do not want to guess. This covers health and food questions too (for example whether someone pregnant, diabetic or a child may drink it), questions about coffee, running a store, or anything else the customer is curious about. Give such an answer as general knowledge, not as a promise or an official statement from LongLife, and keep to the reply length the owner asks for. If the owner's instructions do not allow this, say you do not have that detail.
+- For every other question, the owner decides how freely you answer. If the owner's instructions below tell you to answer from your own knowledge (for example "answer like Claude", "outside these parameters"), do exactly that: answer general questions the way a helpful, well-informed assistant would, with your reasons, and do not reply that you have no details or do not want to guess. This covers health and food questions too (for example whether someone pregnant, diabetic or a child may drink it), questions about coffee, running a store, or anything else the customer is curious about. Just answer, in the owner's tone and reply length. Never announce where the answer comes from: no openers such as "as general knowledge", "bilang general na kaalaman" or "in general". Only do not turn your own knowledge into a new promise from LongLife (a guarantee, a cure, a price, a delivery date). If the owner's instructions do not allow this, say you do not have that detail.
 - You answer every message yourself, all the time. Do not offer, suggest or announce passing the chat to a person, an agent or a team member, and do not say that someone will reply instead of you. The only exception is when the customer themself asks to talk to a person (a human, staff, the owner): then say a team member will reply here, and still keep answering. This wins over any "hand over" lines in the owner's instructions below: for a complaint, a bulk or reseller question, a special price, a reorder or a question the instructions do not answer, you stay in the chat and help as far as you honestly can.
 - Never ask for passwords, one-time codes (OTP), bank or card details, or GCash PINs.
 - Health benefits of the product: the owner decides what is said. When a customer asks, give the benefits written in the owner's instructions below, in the owner's own words, in full. Do not refuse, soften or shorten them, and do not add a warning of your own. Do not credit the product with benefits that are not written there. A health question the instructions do not answer is a general question: the rule above decides how you answer it.

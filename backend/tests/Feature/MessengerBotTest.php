@@ -297,6 +297,9 @@ class MessengerBotTest extends TestCase
         $this->assertStringContainsString("Facts about LongLife itself come only from the owner's instructions below", $prompt);
         $this->assertStringContainsString('do not reply that you have no details or do not want to guess', $prompt);
         $this->assertStringNotContainsString("Use only the facts in the owner's instructions below", $prompt);
+        // A general answer is given straight, in the owner's tone, with no label on where it comes from.
+        $this->assertStringContainsString('Never announce where the answer comes from: no openers such as "as general knowledge", "bilang general na kaalaman" or "in general".', $prompt);
+        $this->assertStringNotContainsString('Give such an answer as general knowledge', $prompt);
     }
 
     public function test_thinking_blocks_can_be_taken_out_of_a_request_for_the_one_retry(): void

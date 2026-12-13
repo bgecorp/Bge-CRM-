@@ -53,6 +53,17 @@ return [
         'max_bot_replies_per_day' => 300,
     ],
 
+    // Pictures the bot can send (Settings > Pictures the bot can send). Messenger fetches each one
+    // from base_url, so that address must be reachable from the internet.
+    'pictures' => [
+        'base_url' => rtrim(env('MESSENGER_PICTURES_URL', 'https://bgecorpsales.com/api/bot-pictures'), '/'),
+        // How many the owner can keep, and how many go out with one reply.
+        'max' => 20,
+        'per_reply' => 3,
+        // Largest picture accepted, as base64 characters (about 3.7 MB of picture).
+        'max_image_chars' => 5_000_000,
+    ],
+
     // The application form the bot sends as a button (page: /apply/<the customer's own code>).
     'form' => [
         'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),

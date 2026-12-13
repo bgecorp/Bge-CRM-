@@ -37,6 +37,23 @@ class ManyChatClient
         }
     }
 
+    /**
+     * Sends pictures to one Messenger contact. Messenger fetches each one from its address,
+     * so the addresses must be reachable from the internet (JPG or PNG).
+     *
+     * @param  list<string>  $urls
+     */
+    public function sendImages(string $subscriberId, array $urls): void
+    {
+        $messages = array_map(fn (string $url) => ['type' => 'image', 'url' => $url, 'buttons' => []], array_values($urls));
+        foreach (array_chunk($messages, 10) as $chunk) {
+            $this->call('post', '/fb/sending/sendContent', [
+                'subscriber_id' => (int) $subscriberId,
+                'data' => ['version' => 'v2', 'content' => ['messages' => $chunk, 'actions' => [], 'quick_replies' => []]],
+            ]);
+        }
+    }
+
     /** Sends a short message with one button that opens a web page inside Messenger. */
     public function sendButton(string $subscriberId, string $text, string $caption, string $url): void
     {

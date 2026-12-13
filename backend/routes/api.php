@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ApplyFormController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BotPictureController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FollowUpController;
@@ -37,6 +38,9 @@ Route::post('/web-orders', [WebOrderController::class, 'store'])->middleware('th
 Route::post('/manychat/incoming', ManyChatIncomingController::class)->middleware('throttle:600,1');
 Route::post('/manychat/choice', ManyChatChoiceController::class)->middleware('throttle:300,1');
 Route::match(['get', 'post'], '/manychat/typing', ManyChatTypingController::class)->middleware('throttle:600,1');
+
+// Public: a picture the bot sends. Messenger fetches it from here; the long random code in the address is the check.
+Route::get('/bot-pictures/{file}', [BotPictureController::class, 'file'])->where('file', '[A-Za-z0-9]{40}\.(jpg|png)')->middleware('throttle:600,1');
 
 // Public: the application form a customer opens from the bot's button in Messenger.
 // The long random code in the link is the check. The per-minute limits are roomy because many
@@ -112,6 +116,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/conversations/{conversation}/messages/{message}/image', [ConversationController::class, 'image']);
 
         Route::post('/messenger-bot/photo-check', [MessengerBotController::class, 'photoCheck'])->middleware('throttle:10,1');
+        // Pictures the bot can send (Settings > Pictures the bot can send).
+        Route::get('/bot-pictures', [BotPictureController::class, 'index']);
+        Route::post('/bot-pictures', [BotPictureController::class, 'store'])->middleware('throttle:30,1');
+        Route::put('/bot-pictures/{picture}', [BotPictureController::class, 'update']);
+        Route::delete('/bot-pictures/{picture}', [BotPictureController::class, 'destroy']);
 
         Route::apiResource('sales-reps', SalesRepController::class)->except(['index', 'show']);
 

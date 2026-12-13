@@ -326,6 +326,13 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 .bot-thumb { position: relative; width: 110px; height: 110px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); }
 .bot-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bot-thumb button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: rgba(15, 23, 42, 0.75); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+.bot-pictures { display: grid; gap: 16px; margin-bottom: 16px; }
+.bot-picture, .bot-picture-add { display: grid; grid-template-columns: 140px 1fr; gap: 14px; align-items: start; }
+.bot-picture-add { padding-top: 16px; }
+.bot-picture-thumb { display: flex; align-items: center; justify-content: center; width: 140px; height: 140px; padding: 0; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: #eef1f6; text-align: center; }
+.bot-picture-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.bot-picture-fields { display: grid; gap: 8px; min-width: 0; }
+@media (max-width: 640px) { .bot-picture, .bot-picture-add { grid-template-columns: 1fr; } }
 .bot-add { width: 110px; height: 110px; display: flex; align-items: center; justify-content: center; text-align: center; border: 1.5px dashed var(--border-strong); border-radius: var(--radius); color: var(--muted); font-size: 13px; cursor: pointer; }
 .bot-add:hover { border-color: var(--blue); color: var(--blue); }
 .bot-photo-error { margin-bottom: 10px; font-size: 13px; }

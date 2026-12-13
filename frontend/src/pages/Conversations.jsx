@@ -259,6 +259,7 @@ function Chat({ id, onClose }) {
         </span>
       </div>
 
+      {!c.needs_human && c.bot_error && <div className="conv-alert">Problem on the bot’s last reply: {c.bot_error}</div>}
       {c.needs_human && <div className="conv-alert">The bot asked for a person: {c.human_reason || 'no reason given'}{c.bot_error ? ` (${c.bot_error})` : ''}</div>}
       {c.bot_paused && <div className="conv-alert">The bot is off in this chat. Customer messages here wait for your staff until you turn it back on.</div>}
       {c.application && (
@@ -287,7 +288,8 @@ function Chat({ id, onClose }) {
         {c.messages.map((m) => (
           <div key={m.id} className={`msg conv-${m.sender}`}>
             <div className="conv-who">{SENDER[m.sender]} · {when(m.created_at)}</div>
-            {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} />}
+            {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} label={m.image_label} />}
+            {m.image_label && <div className="conv-form-button">Picture sent by the bot: “{m.image_label}”</div>}
             {m.text}
             {m.has_form && <div className="conv-form-button">Sent with the button “Sagutan ang Form”</div>}
             {m.has_choice && (
@@ -366,7 +368,7 @@ function Chat({ id, onClose }) {
   );
 }
 
-function ChatImage({ conversationId, messageId }) {
+function ChatImage({ conversationId, messageId, label }) {
   const [url, setUrl] = useState(null);
   const [failed, setFailed] = useState(false);
 
@@ -387,7 +389,7 @@ function ChatImage({ conversationId, messageId }) {
     };
   }, [conversationId, messageId]);
 
-  if (failed) return <div className="conv-image conv-image-missing">Picture could not be loaded</div>;
+  if (failed) return <div className="conv-image conv-image-missing">{label ? 'This picture was removed from the bot’s pictures since' : 'Picture could not be loaded'}</div>;
   if (!url) return <div className="conv-image conv-image-missing">Loading…</div>;
-  return <a className="conv-image" href={url} target="_blank" rel="noreferrer"><img src={url} alt="Sent by the customer" /></a>;
+  return <a className="conv-image" href={url} target="_blank" rel="noreferrer"><img src={url} alt={label ? `Sent by the bot: ${label}` : 'Sent by the customer'} /></a>;
 }

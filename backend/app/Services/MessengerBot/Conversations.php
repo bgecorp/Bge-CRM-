@@ -2,6 +2,7 @@
 
 namespace App\Services\MessengerBot;
 
+use App\Models\BotPicture;
 use App\Models\MessengerConversation;
 use App\Models\MessengerMessage;
 use App\Models\Store;
@@ -36,6 +37,14 @@ class Conversations
 
     /** Set by the send_form tool while a reply is being written: attach the form button to it. */
     private bool $formAsked = false;
+
+    /**
+     * Set by the send_pictures tool while a reply is being written: the owner's pictures that go
+     * out right after it, by picture id.
+     *
+     * @var array<int, BotPicture>
+     */
+    private array $picturesAsked = [];
 
     public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings, private ManyChatSettings $manychat) {}
 
@@ -169,6 +178,7 @@ class Conversations
         // The first reply to a customer whose details are not in yet carries the form button.
         $offerForm = $this->formDue($conversation);
         $this->formAsked = false;
+        $this->picturesAsked = [];
         try {
             $reply = self::withoutCompanyName($this->reply($conversation, $offerForm));
         } catch (RuntimeException $e) {
@@ -194,6 +204,12 @@ class Conversations
         // Until we know who the customer is, the three buttons go out; after that, the button for their form.
         $choice = $formUrl !== null && $conversation->customer_type === null;
         $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null && ! $choice, $choice);
+        // The pictures the bot picked follow its reply, each as a message of its own. The standard
+        // holding message never carries pictures.
+        $pictures = $error ? [] : array_values($this->picturesAsked);
+        foreach ($pictures as $picture) {
+            $conversation->messages()->create(['sender' => 'bot', 'image_path' => $picture->image_path, 'image_media_type' => $picture->image_media_type, 'image_label' => $picture->name]);
+        }
         $newer = $conversation->messages()->where('sender', 'customer')->where('id', '>', $lastSeen)->exists();
         $conversation->update(array_merge([
             'last_bot_at' => now(),
@@ -203,7 +219,7 @@ class Conversations
             'bot_error' => $error,
         ], $error ? ['needs_human' => true, 'human_reason' => 'The bot could not reply, so it sent the standard holding message.'] : []));
 
-        $this->deliver($conversation, $reply, $formUrl);
+        $this->deliver($conversation, $reply, $formUrl, $pictures);
 
         return true;
     }
@@ -450,7 +466,8 @@ class Conversations
     }
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */
-    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null): void
+    /** @param  list<BotPicture>  $pictures  the owner's pictures that follow the reply */
+    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = []): void
     {
         if ($conversation->channel === 'test') {
             return;
@@ -463,6 +480,15 @@ class Conversations
         try {
             $client = $this->manyChatClient();
             $client->sendText((string) $conversation->external_id, $text);
+            if ($pictures) {
+                try {
+                    $client->sendImages((string) $conversation->external_id, array_map(fn (BotPicture $p) => $p->url(), $pictures));
+                } catch (RuntimeException $e) {
+                    // The reply itself went out; only its pictures did not. The reason stays on the chat for the team.
+                    Log::warning('ManyChat could not send the pictures of a reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+                    $conversation->update(['bot_error' => mb_substr('The reply was sent, but its pictures were not. '.$e->getMessage(), 0, 500)]);
+                }
+            }
             $form = config('messenger_bot.form');
             if ($formUrl !== null && $conversation->customer_type === null) {
                 // Tap buttons: nothing opens. ManyChat posts the tapped one to choice_url (ManyChatChoiceController).
@@ -540,11 +566,14 @@ class Conversations
         // was given: rewriting them between two steps of the same reply gets the next step rejected
         // ("The block is bound to a different conversation"). What a tool changes is told to the bot
         // as a note after the tool's result instead.
-        $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked);
+        // The owner's pictures are read once: the list in the instructions and the tool must agree.
+        $library = BotPicture::orderBy('id')->get();
+        $tools = self::tools($library->isNotEmpty());
+        $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
         $state = BotPrompt::state($conversation, $formAttached || $this->formAsked);
 
         for ($step = 0; $step < $cfg['max_steps']; $step++) {
-            $result = $client->send($system, self::tools(), $messages, $options);
+            $result = $client->send($system, $tools, $messages, $options);
             $content = $result['content'];
             $calls = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
 
@@ -591,10 +620,13 @@ class Conversations
     {
         $cfg = config('messenger_bot.conversation');
         $rows = $conversation->messages()->get()->slice(-$cfg['history_messages'])->values();
-        $shown = $rows->whereNotNull('image_path')->pluck('id')->slice(-$cfg['history_images'])->all();
+        $shown = $rows->where('sender', 'customer')->whereNotNull('image_path')->pluck('id')->slice(-$cfg['history_images'])->all();
 
         $out = [];
         foreach ($rows as $row) {
+            if ($row->sender !== 'customer' && $row->image_label !== null) {
+                continue; // One of the owner's pictures the bot sent. The saved lines list those ("Pictures already sent").
+            }
             $role = $row->sender === 'customer' ? 'user' : 'assistant';
             if ($out === [] && $role === 'assistant') {
                 continue; // The API needs the first message to be the customer's.
@@ -630,6 +662,7 @@ class Conversations
                 'submit_application' => $this->toolSubmit($conversation, $input),
                 'ask_team' => $this->toolAskTeam($conversation, $input),
                 'send_form' => $this->toolSendForm($conversation),
+                'send_pictures' => $this->toolSendPictures($input),
                 default => throw new RuntimeException("Unknown tool: {$name}"),
             }, false];
         } catch (RuntimeException $e) {
@@ -691,6 +724,33 @@ class Conversations
         return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
     }
 
+    private function toolSendPictures(array $input): string
+    {
+        $asked = $input['pictures'] ?? [];
+        $ids = array_values(array_unique(array_map('intval', array_filter(is_array($asked) ? $asked : [$asked], 'is_numeric'))));
+        if ($ids === []) {
+            throw new RuntimeException('Name at least one picture by its number, from "Pictures you can send" in your instructions.');
+        }
+        $found = BotPicture::whereIn('id', $ids)->get()->keyBy('id');
+        $missing = array_values(array_diff($ids, $found->keys()->all()));
+        if ($missing) {
+            throw new RuntimeException('There is no picture #'.implode(', #', $missing).'. Use only the numbers under "Pictures you can send".');
+        }
+        $max = config('messenger_bot.pictures.per_reply');
+        $left = [];
+        foreach ($ids as $id) {
+            if (isset($this->picturesAsked[$id]) || count($this->picturesAsked) < $max) {
+                $this->picturesAsked[$id] = $found[$id];
+            } else {
+                $left[] = '"'.$found[$id]->name.'"';
+            }
+        }
+        $names = '"'.implode('", "', array_map(fn (BotPicture $p) => $p->name, $this->picturesAsked)).'"';
+
+        return "These go out right after your reply: {$names}. In your reply, point to them in a few words (for example \"Ito po 👇\"); do not describe what is in them."
+            .($left ? " Only {$max} pictures can go with one reply, so these were left out: ".implode(', ', $left).'.' : '');
+    }
+
     private function toolSendForm(MessengerConversation $conversation): string
     {
         if (! $this->formOpen($conversation)) {
@@ -703,11 +763,18 @@ class Conversations
             : 'The form button ("'.config('messenger_bot.form.button_caption').'") will be sent right under your reply. Ask the customer to tap it and fill in the form.';
     }
 
-    public static function tools(): array
+    /** @param  bool  $pictures  whether the owner has added pictures the bot can send */
+    public static function tools(bool $pictures = false): array
     {
         $string = fn (string $description) => ['type' => 'string', 'description' => $description];
 
-        return [
+        return array_merge($pictures ? [[
+            'name' => 'send_pictures',
+            'description' => 'Send pictures from the owner\'s list ("Pictures you can send" in your instructions). They go out right after your reply. Use it when a picture fits what the customer asked or what you are telling them. Name the pictures by number.',
+            'inputSchema' => ['type' => 'object', 'required' => ['pictures'], 'properties' => [
+                'pictures' => ['type' => 'array', 'items' => ['type' => 'integer'], 'description' => 'Numbers of the pictures to send, from "Pictures you can send"'],
+            ]],
+        ]] : [], [
             [
                 'name' => 'save_details',
                 'description' => 'Save the applicant\'s details as soon as the customer gives them. Call it again to correct or add a detail. Only pass what the customer actually said.',
@@ -739,7 +806,7 @@ class Conversations
                     'reason' => $string('One sentence for the team: what the customer needs'),
                 ]],
             ],
-        ];
+        ]);
     }
 
     private function client(): object
