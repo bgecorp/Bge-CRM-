@@ -16,6 +16,9 @@ Options -MultiViews -Indexes
     # API requests go to Laravel.
     RewriteRule ^api(/.*)?$ index.php [L]
 
+    # The customer's application form is its own small page, so it opens fast on a phone.
+    RewriteRule ^apply/[A-Za-z0-9]+/?$ apply.html [L]
+
     # Real files (pictures, scripts) are served as they are.
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../api.js';
+import { PROVINCES } from '../phProvinces.js';
+import '../apply.css';
+
+// The CRM's four store types (the same values the server accepts).
+const STORE_TYPES = [['small_sari_sari', 'Small Sari-Sari'], ['regular_sari_sari', 'Regular Sari-Sari'], ['mini_grocery', 'Mini-Grocery'], ['regular_grocery', 'Regular Grocery']];
 
 const PHONE_HELP = 'Ilagay po ang tamang cellphone number: 11 numero na nagsisimula sa 09 (halimbawa 09171234567).';
 const EMPTY = { store_name: '', store_type: '', owner_name: '', phone: '', province: '', city: '', barangay: '', landmark: '' };
@@ -40,8 +45,10 @@ function check(form) {
 }
 
 export default function ApplyForm({ token }) {
-  const [info, setInfo] = useState(null);
+  // The form shows at once. What the server knows about it (filled in before? closed?) arrives a moment later.
+  const [info, setInfo] = useState({ open: true, submitted: false });
   const [problem, setProblem] = useState('');
+  const touched = useRef(false);
   const [form, setForm] = useState(EMPTY);
   const [cities, setCities] = useState(null); // null = not loaded for the chosen province
   const [errors, setErrors] = useState({});
@@ -53,9 +60,25 @@ export default function ApplyForm({ token }) {
   useEffect(() => { document.title = 'LongLife Free Packs Application Form'; }, []);
 
   useEffect(() => {
-    call(`/apply/${token}`)
-      .then((d) => { setInfo(d); if (d.filled) setForm({ ...EMPTY, ...d.filled }); })
-      .catch((e) => setProblem(e.status === 404 ? 'Hindi po mabuksan ang form na ito. Pakibuksan ulit mula sa button sa Messenger.' : e.message));
+    // apply.html already asked the server while this script was loading; use that answer if it is there.
+    const early = window.__applyInfo;
+    window.__applyInfo = undefined;
+    const fresh = () => call(`/apply/${token}`);
+    const asked = early
+      ? early.then((r) => {
+        if (r.status === 404 && r.data) throw Object.assign(new Error('not found'), { status: 404 });
+        // Anything that is not a clear answer (weak signal, an error page) is simply asked again.
+        return r.ok && r.data && typeof r.data.open === 'boolean' ? r.data : fresh();
+      }, fresh)
+      : fresh();
+    asked
+      .then((d) => {
+        setInfo(d);
+        // Earlier answers are put back only if the customer has not started typing.
+        if (d.filled && !touched.current) setForm({ ...EMPTY, ...d.filled });
+      })
+      // A link that does not exist says so. A weak signal does not block the form: sending it will show any problem.
+      .catch((e) => { if (e.status === 404) setProblem('Hindi po mabuksan ang form na ito. Pakibuksan ulit mula sa button sa Messenger.'); });
   }, [token]);
 
   // The cities and barangays of the chosen province.
@@ -71,6 +94,7 @@ export default function ApplyForm({ token }) {
 
   const set = (key) => (e) => {
     const value = e.target.value;
+    touched.current = true;
     setForm((f) => ({
       ...f,
       [key]: value,
@@ -118,8 +142,6 @@ export default function ApplyForm({ token }) {
   let body;
   if (problem) {
     body = <p className="af-message">{problem}</p>;
-  } else if (!info) {
-    body = <p className="af-message af-muted">Binubuksan ang form…</p>;
   } else if (done) {
     body = (
       <div className="af-done">
@@ -140,7 +162,7 @@ export default function ApplyForm({ token }) {
         {field('store_type', 'Klase ng Tindahan', (
           <select value={form.store_type} onChange={set('store_type')}>
             <option value="">Pumili</option>
-            {info.store_types.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            {STORE_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         ))}
         {field('owner_name', 'Buong Pangalan', <input value={form.owner_name} onChange={set('owner_name')} maxLength={120} autoComplete="name" />, 'Pangalan at apelyido')}
@@ -152,7 +174,7 @@ export default function ApplyForm({ token }) {
         {field('province', 'Probinsya', (
           <select value={form.province} onChange={set('province')}>
             <option value="">Pumili</option>
-            {info.provinces.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+            {PROVINCES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
           </select>
         ))}
         {field('city', 'City / Municipality', (
@@ -180,7 +202,7 @@ export default function ApplyForm({ token }) {
     <div className="af-page" ref={top}>
       <main className="af-card">
         <header className="af-head">
-          <img src="/longlife-logo.png" alt="LongLife" width="640" height="149" />
+          <img src="/longlife-logo.webp" alt="LongLife" width="480" height="112" />
           <h1>Free Packs Application Form</h1>
         </header>
         {body}

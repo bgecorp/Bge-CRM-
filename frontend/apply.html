@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fil">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LongLife Free Packs Application Form</title>
+    <!-- This page is the application form alone, kept small so it opens fast on a phone:
+         no web fonts, no CRM program. The server sends it for /apply/<code> (see .htaccess). -->
+    <link rel="icon" href="data:," />
+    <link rel="preload" as="image" href="/longlife-logo.webp" />
+    <script>
+      // Ask the server about this form right away, while the page's own script is still loading.
+      (function () {
+        var m = location.pathname.match(/^\/apply\/([A-Za-z0-9]{40})\/?$/);
+        // The API's address is filled in when the site is built (/api on the live site).
+        var api = '%VITE_API_URL%';
+        if (!m || !window.fetch || api.charAt(0) === '%') return;
+        window.__applyInfo = fetch(api + '/apply/' + m[1], { headers: { Accept: 'application/json' } }).then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok, status: r.status, data: d }; });
+        });
+        window.__applyInfo.catch(function () {});
+      })();
+    </script>
+  </head>
+  <body style="margin:0;background:#f3f6fb">
+    <div id="root">
+      <!-- Shown at once; the form takes its place a moment later. -->
+      <div style="max-width:520px;margin:16px auto;padding:20px 18px 24px;text-align:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#13285a">
+        <img src="/longlife-logo.webp" alt="LongLife" width="230" height="54" style="max-width:80%;height:auto" />
+        <h1 style="margin:12px 0 0;font-size:20px;line-height:1.25">Free Packs Application Form</h1>
+        <p style="color:#6b7486;font-size:16px">Binubuksan ang form…</p>
+      </div>
+    </div>
+    <script type="module" src="/src/apply-main.jsx"></script>
+  </body>
+</html>
