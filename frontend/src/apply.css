@@ -39,8 +39,8 @@ body { margin: 0; }
 .af-check { width: 60px; height: 60px; margin: 0 auto; border-radius: 50%; background: var(--ok-bg); color: var(--ok); font-size: 32px; line-height: 60px; font-weight: 700; }
 
 /* The two pictures to upload: big tap targets side by side, then the chosen picture. */
-.af-pic-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.af-pic-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 84px; padding: 10px 4px; text-align: center; font-weight: 600; font-size: 14px; white-space: nowrap; color: var(--navy); background: var(--blue-soft); border: 1.5px dashed #9db4e6; border-radius: var(--radius); cursor: pointer; }
+.af-pic-buttons { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.af-pic-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 84px; padding: 10px 4px; text-align: center; font-weight: 600; font-size: 16px; white-space: nowrap; color: var(--navy); background: var(--blue-soft); border: 1.5px dashed #9db4e6; border-radius: var(--radius); cursor: pointer; }
 .af-pic-btn span { font-size: 26px; line-height: 1; }
 .af-pic-btn:active { background: #d9e6fd; }
 .af-pic-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }

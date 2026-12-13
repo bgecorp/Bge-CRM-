@@ -103,13 +103,10 @@ function PictureField({ label, hint, value, had, error, busy, onPick, onRemove }
         <div className="af-pic-buttons">
           {/* Sent with the form an earlier time: it is kept unless they pick another. */}
           {had && <span className="af-pic-had">✓ May na-upload na po kayo. Pumili lang ulit kung papalitan.</span>}
-          <label className="af-pic-btn">
-            <input type="file" accept="image/*" capture="environment" onChange={onPick} disabled={busy} />
-            <span aria-hidden="true">📷</span> Kumuha ng Picture
-          </label>
+          {/* One button: the phone's own chooser already offers the camera, the gallery and files. */}
           <label className="af-pic-btn">
             <input type="file" accept="image/*" onChange={onPick} disabled={busy} />
-            <span aria-hidden="true">🖼️</span> Pumili sa Gallery
+            <span aria-hidden="true">📷</span> Upload / Take Picture
           </label>
         </div>
       )}
