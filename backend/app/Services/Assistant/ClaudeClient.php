@@ -6,7 +6,9 @@ use Anthropic\Client;
 use Anthropic\Core\Exceptions\APIConnectionException;
 use Anthropic\Core\Exceptions\APIStatusException;
 use Anthropic\Core\Exceptions\AuthenticationException;
+use Anthropic\Core\Exceptions\BadRequestException;
 use Anthropic\Core\Exceptions\RateLimitException;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -48,7 +50,21 @@ class ClaudeClient
         }
 
         try {
-            $response = $this->client->beta->messages->create(...$params);
+            try {
+                $response = $this->client->beta->messages->create(...$params);
+            } catch (BadRequestException $e) {
+                // Claude ties each thinking block to the conversation that produced it. If something
+                // earlier in the request changed since (the instructions, an older message), it refuses
+                // the whole request. The documented way out is to send it once more without the
+                // thinking blocks; the texts and tool calls stay. The API names no error code for this,
+                // only this sentence.
+                $without = self::withoutThinking($messages);
+                if (! str_contains($e->getMessage(), 'bound to a different conversation') || $without === $messages) {
+                    throw $e;
+                }
+                Log::warning('Claude refused replayed thinking; the request was sent again without thinking blocks');
+                $response = $this->client->beta->messages->create(...['messages' => $without] + $params);
+            }
         } catch (AuthenticationException) {
             throw new RuntimeException('The Claude API key was refused. Check ANTHROPIC_API_KEY in backend/.env.');
         } catch (RateLimitException) {
@@ -64,5 +80,28 @@ class ClaudeClient
             'content' => json_decode(json_encode($response->content), true),
             'stop_reason' => $response->stopReason,
         ];
+    }
+
+    /**
+     * The same messages without their thinking blocks. A message that held nothing else is left
+     * as it was, since a message cannot be empty.
+     *
+     * @param  array<int, array<string, mixed>>  $messages
+     * @return array<int, array<string, mixed>>
+     */
+    public static function withoutThinking(array $messages): array
+    {
+        return array_map(function (array $message) {
+            if (! is_array($message['content'] ?? null)) {
+                return $message;
+            }
+            $kept = array_values(array_filter($message['content'], fn ($block) => ! in_array($block['type'] ?? null, ['thinking', 'redacted_thinking'], true)));
+
+            if ($kept !== []) {
+                $message['content'] = $kept;
+            }
+
+            return $message;
+        }, $messages);
     }
 }

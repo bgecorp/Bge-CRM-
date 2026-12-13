@@ -171,8 +171,19 @@ class ConversationTest extends TestCase
         $first = json_encode($claude->calls[0]['messages']);
         $this->assertStringContainsString("[Picture #{$photo} from the customer:]", $first);
         $this->assertSame(2, substr_count($first, '"type":"image"'));
-        $this->assertStringContainsString('store_name: Nena Store', $claude->calls[1]['system']);
-        $this->assertStringContainsString('sent, waiting for the team to review', $claude->calls[2]['system']);
+        // The instructions are the same for every step of one reply: Claude rejects a step whose
+        // instructions differ from the ones its earlier thinking was made with ("The block is bound
+        // to a different conversation"). What the tools saved reaches it as a note after their result.
+        $this->assertSame($claude->calls[0]['system'], $claude->calls[1]['system']);
+        $this->assertSame($claude->calls[0]['system'], $claude->calls[2]['system']);
+        $this->assertStringNotContainsString('store_name: Nena Store', $claude->calls[2]['system']);
+        $note = fn (int $call) => collect(end($claude->calls[$call]['messages'])['content'])->firstWhere('type', 'text')['text'] ?? '';
+        $this->assertStringContainsString('[Note from the system, not from the customer.', $note(1));
+        $this->assertStringContainsString('store_name: Nena Store', $note(1));
+        $this->assertStringContainsString('- Application: sent, waiting for the team to review', $note(2));
+        // Each step only adds to what the step before it was sent; nothing earlier is rewritten.
+        $this->assertSame($claude->calls[1]['messages'], array_slice($claude->calls[2]['messages'], 0, count($claude->calls[1]['messages'])));
+        $this->assertSame('tool_result', end($claude->calls[2]['messages'])['content'][0]['type']);
 
         // The check ran after the reply was sent, and is not run twice.
         $this->assertCount(4, $claude->calls);

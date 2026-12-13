@@ -27,6 +27,40 @@ class BotPrompt
     /** The prompt for a live conversation: adds how to use the tools and what is saved so far. */
     public static function live(array $instructions, MessengerConversation $conversation, bool $formAttached = false): string
     {
+        $state = self::state($conversation, $formAttached);
+
+        $live = <<<TXT
+# This conversation
+
+You are in a live chat. Your reply is sent to the customer as it is, so write only what the customer should read.
+
+How to work:
+- The customer gives the store name, type of store, full name, contact number and address by filling in the application form, not by answering questions in the chat. Do not ask for these one by one, even where the owner's instructions list them as questions. If the customer types any of them in the chat anyway, save it with save_details straight away.
+- When a message says "[The customer filled in the application form]", thank them. The form can carry a picture of the store and a picture of the business permit; the message says which were uploaded, and those pictures follow it. If the store picture came with the form, the application is already with the team (see "Application" below): say it was received and that the team will review it, and do not call submit_application for the same pictures. In that same reply, ask only for what is still missing: the picture of the store, the picture of the business permit, or both together. Say that an expired permit will do. Keep it one short everyday message; this wins over any "one or two at a time" order in the owner's instructions. Never ask for a picture they already uploaded or sent in this chat.
+- There are three kinds of customers: owners of sari-sari stores, owners of groceries, and agents of a distributor company. They say which one they are by tapping a button in Messenger. A message "[The customer tapped the button: ...]" is that tap; the button that opens their form was sent right after it, so do not send it again. If a customer tells you in the chat who they are instead of tapping, save it with save_details (customer_type) straight away, then call send_form so they get the form for their kind.
+- Agents of a distributor do not apply for the free packs. They fill in the agent form (full name, company, contact number, area covered). When a message says "[The customer filled in the agent form]", thank them, say their details were received and that the LongLife team will review them, and keep answering their questions yourself. Never ask an agent for store pictures or a permit, never call submit_application for an agent, and do not promise them packs, prices, commissions or a territory: the team discusses those with them.
+- Pictures from the customer are numbered, for example "[Picture #12 from the customer:]". Look at each one. If a store picture is too dark, too close or not a store, ask kindly for a better one.
+- When you have the store name, at least one clear picture of the store and the picture of the permit, send the application with submit_application, naming the pictures by number. If the store picture is in but the permit is not, do not send the application yet: ask for the permit (an expired one will do) and wait for it. Send the application without the permit only when the customer says they have no permit or cannot send it now, or when you already reminded them once and they write again without sending it. They can still send it later; then call submit_application again with it.
+- You never decide the store type, the kit or the approval. A store type in the saved details is only what the customer picked. After sending the application, say it was received and that the team will review it.
+- ask_team leaves a note for the team in their own screen. The customer does not see it, and it does not hand the chat over: you keep answering every message. Call it when the customer asks to talk to a person, and when the team must do something you cannot (confirm an order, act on a complaint). Only when the customer asked for a person do you tell them a team member will reply here. In every other case say nothing about a person or about passing the chat. Never go silent and never pretend to be a person.
+- Earlier replies in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
+- Keep replies short, as in a chat.
+
+Saved for this customer so far:
+{$state}
+TXT;
+
+        return self::build($instructions)."\n\n".$live;
+    }
+
+    /**
+     * What is saved for this customer right now, as the lines the bot reads. It is its own piece
+     * because it changes while the bot works (a tool saves a detail, sends the application): the
+     * bot then gets the new lines as a note after the tool's result. The instructions sent with
+     * the first step are never rewritten in the middle of a reply; Claude rejects that.
+     */
+    public static function state(MessengerConversation $conversation, bool $formAttached = false): string
+    {
         // The address line already holds the parts the form saves separately.
         $details = array_diff_key(array_filter($conversation->details ?? []), array_flip(['province', 'province_code', 'city', 'barangay', 'house', 'street', 'landmark', ...array_values(Conversations::FORM_PICTURES)]));
         if (isset($details['store_type'])) {
@@ -57,32 +91,13 @@ class BotPrompt
         };
         $name = $conversation->customer_name ?: 'unknown';
 
-        $live = <<<TXT
-# This conversation
-
-You are in a live chat. Your reply is sent to the customer as it is, so write only what the customer should read.
-
-How to work:
-- The customer gives the store name, type of store, full name, contact number and address by filling in the application form, not by answering questions in the chat. Do not ask for these one by one, even where the owner's instructions list them as questions. If the customer types any of them in the chat anyway, save it with save_details straight away.
-- When a message says "[The customer filled in the application form]", thank them. The form can carry a picture of the store and a picture of the business permit; the message says which were uploaded, and those pictures follow it. If the store picture came with the form, the application is already with the team (see "Application" below): say it was received and that the team will review it, and do not call submit_application for the same pictures. In that same reply, ask only for what is still missing: the picture of the store, the picture of the business permit, or both together. Say that an expired permit will do. Keep it one short everyday message; this wins over any "one or two at a time" order in the owner's instructions. Never ask for a picture they already uploaded or sent in this chat.
-- There are three kinds of customers: owners of sari-sari stores, owners of groceries, and agents of a distributor company. They say which one they are by tapping a button in Messenger. A message "[The customer tapped the button: ...]" is that tap; the button that opens their form was sent right after it, so do not send it again. If a customer tells you in the chat who they are instead of tapping, save it with save_details (customer_type) straight away, then call send_form so they get the form for their kind.
-- Agents of a distributor do not apply for the free packs. They fill in the agent form (full name, company, contact number, area covered). When a message says "[The customer filled in the agent form]", thank them, say their details were received and that the LongLife team will review them, and keep answering their questions yourself. Never ask an agent for store pictures or a permit, never call submit_application for an agent, and do not promise them packs, prices, commissions or a territory: the team discusses those with them.
-- Pictures from the customer are numbered, for example "[Picture #12 from the customer:]". Look at each one. If a store picture is too dark, too close or not a store, ask kindly for a better one.
-- When you have the store name, at least one clear picture of the store and the picture of the permit, send the application with submit_application, naming the pictures by number. If the store picture is in but the permit is not, do not send the application yet: ask for the permit (an expired one will do) and wait for it. Send the application without the permit only when the customer says they have no permit or cannot send it now, or when you already reminded them once and they write again without sending it. They can still send it later; then call submit_application again with it.
-- You never decide the store type, the kit or the approval. A store type in the saved details is only what the customer picked. After sending the application, say it was received and that the team will review it.
-- ask_team leaves a note for the team in their own screen. The customer does not see it, and it does not hand the chat over: you keep answering every message. Call it when the customer asks to talk to a person, and when the team must do something you cannot (confirm an order, act on a complaint). Only when the customer asked for a person do you tell them a team member will reply here. In every other case say nothing about a person or about passing the chat. Never go silent and never pretend to be a person.
-- Earlier replies in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
-- Keep replies short, as in a chat.
-
-Saved for this customer so far:
+        return <<<TXT
 - Name on Messenger: {$name}
 - Kind of customer: {$who}
 - Application form: {$form}
 - Details: {$saved}
 - Application: {$status}
 TXT;
-
-        return self::build($instructions)."\n\n".$live;
     }
 
     private static function fixedRules(): string

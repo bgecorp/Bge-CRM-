@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\BotInstructionVersion;
 use App\Models\User;
+use App\Services\Assistant\ClaudeClient;
 use App\Services\MessengerBot\BotInstructions;
 use App\Services\MessengerBot\BotPrompt;
 use App\Services\MessengerBot\Conversations;
@@ -288,5 +289,28 @@ class MessengerBotTest extends TestCase
         $this->assertStringContainsString("## Never say or do\n\nNo health claims.", $prompt);
         $this->assertStringNotContainsString('## Tone and language', $prompt);
         $this->assertLessThan(strpos($prompt, 'No health claims.'), strpos($prompt, 'Fixed rules.'));
+    }
+
+    public function test_thinking_blocks_can_be_taken_out_of_a_request_for_the_one_retry(): void
+    {
+        $messages = [
+            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Agent po pala ako']]],
+            ['role' => 'assistant', 'content' => [
+                ['type' => 'thinking', 'thinking' => '', 'signature' => 'abc'],
+                ['type' => 'redacted_thinking', 'data' => 'xyz'],
+                ['type' => 'text', 'text' => 'Sandali po.'],
+                ['type' => 'tool_use', 'id' => 'c1', 'name' => 'save_details', 'input' => ['customer_type' => 'agent']],
+            ]],
+            ['role' => 'user', 'content' => [['type' => 'tool_result', 'tool_use_id' => 'c1', 'content' => 'Saved.']]],
+            ['role' => 'user', 'content' => 'plain text stays as it is'],
+        ];
+
+        $out = ClaudeClient::withoutThinking($messages);
+
+        $this->assertSame(['text', 'tool_use'], array_column($out[1]['content'], 'type'));
+        $this->assertSame('assistant', $out[1]['role']);
+        $this->assertSame([$messages[0], $messages[2], $messages[3]], [$out[0], $out[2], $out[3]]);
+        // Nothing to take out: the same messages come back, so no second request is made for nothing.
+        $this->assertSame($out, ClaudeClient::withoutThinking($out));
     }
 }

@@ -536,11 +536,15 @@ class Conversations
             throw new RuntimeException('There is no customer message to answer.');
         }
         $options = ['model' => config('messenger_bot.model'), 'effort' => config('messenger_bot.effort'), 'max_tokens' => config('messenger_bot.max_tokens')];
-        $instructions = $this->instructions->current();
+        // One set of instructions for the whole reply. Claude ties its thinking to the instructions it
+        // was given: rewriting them between two steps of the same reply gets the next step rejected
+        // ("The block is bound to a different conversation"). What a tool changes is told to the bot
+        // as a note after the tool's result instead.
+        $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked);
+        $state = BotPrompt::state($conversation, $formAttached || $this->formAsked);
 
         for ($step = 0; $step < $cfg['max_steps']; $step++) {
-            // The system prompt is rebuilt each step so it shows what the tools just saved.
-            $result = $client->send(BotPrompt::live($instructions, $conversation->refresh(), $formAttached || $this->formAsked), self::tools(), $messages, $options);
+            $result = $client->send($system, self::tools(), $messages, $options);
             $content = $result['content'];
             $calls = array_values(array_filter($content, fn ($b) => ($b['type'] ?? '') === 'tool_use'));
 
@@ -563,11 +567,17 @@ class Conversations
 
                 return $block;
             }, $content)];
-            $messages[] = ['role' => 'user', 'content' => array_map(function (array $call) use ($conversation) {
+            $results = array_map(function (array $call) use ($conversation) {
                 [$text, $isError] = $this->runTool($conversation, $call['name'], is_array($call['input'] ?? null) ? $call['input'] : []);
 
                 return ['type' => 'tool_result', 'tool_use_id' => $call['id'], 'content' => $text, 'is_error' => $isError];
-            }, $calls)];
+            }, $calls);
+            $now = BotPrompt::state($conversation->refresh(), $formAttached || $this->formAsked);
+            if ($now !== $state) {
+                $state = $now;
+                $results[] = ['type' => 'text', 'text' => "[Note from the system, not from the customer. The tools above changed what is saved. Saved for this customer now, in place of the list in your instructions:]\n{$now}"];
+            }
+            $messages[] = ['role' => 'user', 'content' => $results];
         }
 
         throw new RuntimeException('The bot took too many steps without replying.');
