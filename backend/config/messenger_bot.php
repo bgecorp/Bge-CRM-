@@ -38,6 +38,15 @@ return [
         'fallback_reply' => 'Salamat po sa mensahe ninyo! Natanggap na po namin ito at babalikan po kayo ng aming team sa lalong madaling panahon.',
     ],
 
+    // Real Messenger chats, carried by ManyChat (Settings > ManyChat connection).
+    'manychat' => [
+        // More messages than this from one customer in a minute are ignored.
+        'max_messages_per_minute' => 20,
+        // After this many bot replies to one customer in 24 hours the bot stops in that chat
+        // and asks for a person. It keeps one person from running up the Claude bill.
+        'max_bot_replies_per_day' => 80,
+    ],
+
     // Longest text allowed in each short field, and in the detailed instructions.
     'section_max_chars' => 4000,
     'detailed_max_chars' => 60000,

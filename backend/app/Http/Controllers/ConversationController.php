@@ -6,6 +6,7 @@ use App\Models\MessengerConversation;
 use App\Models\MessengerMessage;
 use App\Services\CrmSettings;
 use App\Services\MessengerBot\Conversations;
+use App\Services\MessengerBot\ManyChatSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -14,7 +15,7 @@ use RuntimeException;
 /** The Conversations page: every chat the bot handles, plus a test chat to try it without Messenger. */
 class ConversationController extends Controller
 {
-    public function __construct(private Conversations $conversations, private CrmSettings $settings) {}
+    public function __construct(private Conversations $conversations, private CrmSettings $settings, private ManyChatSettings $manychat) {}
 
     public function index(Request $request)
     {
@@ -35,6 +36,8 @@ class ConversationController extends Controller
                 'paused' => MessengerConversation::where('bot_paused', true)->count(),
             ],
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
+            // Whether the bot is answering real Messenger chats (Settings > ManyChat connection).
+            'messenger_on' => $this->manychat->enabled(),
         ];
     }
 
@@ -71,12 +74,20 @@ class ConversationController extends Controller
         return $this->full($conversation);
     }
 
-    /** Test chat only: a reply as a staff member, the way one would arrive from Business Suite. */
+    /**
+     * A reply as a staff member. In a test chat it only appears on screen. In a real chat it is
+     * sent to the customer through ManyChat, and the bot then gives staff their head start.
+     */
     public function staffMessage(Request $request, MessengerConversation $conversation)
     {
-        $this->testOnly($conversation);
-        $data = $request->validate(['text' => ['required', 'string', 'max:4000']]);
-        $this->conversations->staffMessage($conversation, $data['text']);
+        abort_unless(in_array($conversation->channel, ['test', 'manychat'], true), 422, 'Replies cannot be sent to this chat from here.');
+        // Messenger refuses longer messages, and a staff reply should arrive as one message.
+        $data = $request->validate(['text' => ['required', 'string', 'max:'.($conversation->channel === 'test' ? 4000 : 2000)]]);
+        try {
+            $this->conversations->staffReply($conversation, $data['text']);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => 'Your reply was not sent. '.$e->getMessage()], 422);
+        }
 
         return $this->full($conversation);
     }

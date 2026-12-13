@@ -52,7 +52,12 @@ export default function Conversations() {
       </div>
 
       <Panel flush>
-        <p className="notice">Messenger is not connected yet, so only test chats appear here. Use a test chat to play the customer and the staff member.</p>
+        {data && !data.messenger_on && (
+          <p className="notice">
+            The bot is not answering real Messenger chats yet. Turn it on in <Link to="/settings">Settings → ManyChat connection</Link>.
+            Until then, use a test chat to play the customer and the staff member.
+          </p>
+        )}
         <Loading error={error} loading={loading && !data} />
         {data && data.conversations.length === 0 && <Empty>No conversations here yet.</Empty>}
         {data && data.conversations.length > 0 && (
@@ -174,6 +179,14 @@ function Chat({ id, onClose }) {
     return () => clearTimeout(timer);
   }, [due, now, answering, id, take]);
 
+  // A real chat changes on its own (the customer writes, the bot answers), so keep looking.
+  const live = c && c.channel !== 'test';
+  useEffect(() => {
+    if (!live) return undefined;
+    const timer = setInterval(() => api.get(`/conversations/${id}`).then(take).catch(() => {}), 5000);
+    return () => clearInterval(timer);
+  }, [live, id, take]);
+
   // The photo check finishes a little after the reply; look again until it shows.
   const checking = c?.application?.status === 'new' && !c.application.checked_at && !c.application.check_error;
   useEffect(() => {
@@ -201,7 +214,7 @@ function Chat({ id, onClose }) {
     e.preventDefault();
     const message = text.trim();
     if (busy || (!message && !image)) return;
-    const ok = await run(() => (as === 'staff'
+    const ok = await run(() => (as === 'staff' || c.channel !== 'test'
       ? api.post(`/conversations/${id}/staff-message`, { text: message })
       : api.post(`/conversations/${id}/customer-message`, { text: message || null, image: image ? { media_type: image.media_type, data: image.data } : null })));
     if (ok) {
@@ -224,6 +237,7 @@ function Chat({ id, onClose }) {
 
   if (!c) return <Modal title="Conversation" onClose={onClose} wide><Loading error={error ? new Error(error) : null} loading={!error} /></Modal>;
   const test = c.channel === 'test';
+  const real = c.channel === 'manychat';
 
   return (
     <Modal title={c.details?.store_name || c.customer_name || `Chat #${c.id}`} onClose={onClose} wide>
@@ -232,6 +246,7 @@ function Chat({ id, onClose }) {
         <span className="conv-actions">
           {c.needs_human && <button className="btn btn-small" disabled={busy} onClick={() => run(() => api.put(`/conversations/${id}`, { needs_human: false }))}>Mark as handled</button>}
           <button className="btn btn-small" disabled={busy} onClick={() => run(() => api.put(`/conversations/${id}`, { bot_paused: !c.bot_paused }))}>{c.bot_paused ? 'Turn the bot back on' : 'Pause the bot here'}</button>
+          {c.chat_url && <a className="btn btn-small" href={c.chat_url} target="_blank" rel="noopener noreferrer">Open in ManyChat</a>}
           <button className="btn btn-small btn-ghost" onClick={() => setDeleting(true)}>Delete</button>
         </span>
       </div>
@@ -291,8 +306,26 @@ function Chat({ id, onClose }) {
             <button className="btn btn-primary" disabled={busy || (!text.trim() && !image)}>Send</button>
           </div>
         </form>
+      ) : real ? (
+        <form className="conv-composer" onSubmit={send}>
+          <p className="muted small conv-readonly">
+            Reply here and the customer gets it in Messenger. The bot then waits for you before it answers their next message.
+            Replies typed in Meta Business Suite also reach the customer, but the bot cannot see them, so pause the bot here first.
+          </p>
+          <div className="composer">
+            <textarea
+              rows={2}
+              maxLength={2000}
+              value={text}
+              placeholder="Reply to the customer as a staff member…"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }}
+            />
+            <button className="btn btn-primary" disabled={busy || !text.trim()}>Send</button>
+          </div>
+        </form>
       ) : (
-        <p className="muted small conv-readonly">Your staff reply to this customer in Meta Business Suite. This page shows the chat and lets you pause the bot.</p>
+        <p className="muted small conv-readonly">This chat came from an older connection. It can be read here, but not replied to.</p>
       )}
 
       {deleting && (

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Empty, Field, PageHeader, Panel, useApi } from '../components.jsx';
+import ManyChatSettings from './ManyChatSettings.jsx';
 import MessengerBotSettings from './MessengerBotSettings.jsx';
 
 export default function Settings() {
@@ -13,6 +14,7 @@ export default function Settings() {
         <Reps />
         <ProductsLink />
       </div>
+      <ManyChatSettings />
       <MessengerBotSettings />
     </>
   );

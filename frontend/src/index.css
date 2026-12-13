@@ -690,3 +690,10 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 .order-no-copy:hover { background: rgba(27, 36, 55, 0.06); color: var(--text); }
 .order-no-copy:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .saved-note { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--ok); }
+
+/* Settings > ManyChat connection */
+.manychat-steps { display: grid; gap: 1.25rem; margin-top: .75rem; }
+.manychat-step h3 { font-size: 1rem; margin: 0 0 .25rem; }
+.manychat-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; margin-top: .5rem; }
+.manychat-row .field { flex: 1 1 18rem; margin: 0; }
+.manychat-url { padding: .4rem .6rem; background: var(--surface-2, #f4f5f7); border-radius: 6px; word-break: break-all; }

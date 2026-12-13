@@ -4,6 +4,8 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FollowUpController;
+use App\Http\Controllers\ManyChatController;
+use App\Http\Controllers\ManyChatIncomingController;
 use App\Http\Controllers\MessengerBotController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PerformanceController;
@@ -27,6 +29,9 @@ Route::get('products/{product}/image', [ProductController::class, 'image']);
 // Public landing page: what is on offer, and placing an order (cash on delivery).
 Route::get('/offers', [WebOrderController::class, 'offers']);
 Route::post('/web-orders', [WebOrderController::class, 'store'])->middleware('throttle:5,1');
+
+// Public: ManyChat posts each Messenger message here. The shared secret in the request is the check.
+Route::post('/manychat/incoming', ManyChatIncomingController::class)->middleware('throttle:600,1');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
@@ -68,6 +73,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/messenger-bot', [MessengerBotController::class, 'update']);
         Route::post('/messenger-bot/versions/{version}/restore', [MessengerBotController::class, 'restore']);
         Route::post('/messenger-bot/test', [MessengerBotController::class, 'test'])->middleware('throttle:20,1');
+        // ManyChat connection (Settings > ManyChat connection).
+        Route::get('/manychat', [ManyChatController::class, 'show']);
+        Route::put('/manychat', [ManyChatController::class, 'update'])->middleware('throttle:20,1');
+        Route::post('/manychat/secret', [ManyChatController::class, 'secret'])->middleware('throttle:10,1');
+        Route::post('/manychat/check', [ManyChatController::class, 'check'])->middleware('throttle:20,1');
         // Free-trial applications (Applications page).
         Route::get('/applications', [StoreApplicationController::class, 'index']);
         Route::post('/applications', [StoreApplicationController::class, 'store'])->middleware('throttle:30,1');

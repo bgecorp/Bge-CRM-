@@ -230,7 +230,7 @@ class StoreController extends Controller
         return $request->validate([
             'facebook_url' => ['nullable', 'url', 'max:255', 'regex:#^https?://([a-z0-9-]+\.)*(facebook\.com|fb\.com|fb\.me|m\.me)(/|$)#i'],
             // The business page inbox: business.facebook.com/latest/inbox/... (or facebook.com/latest/inbox/...).
-            'messenger_url' => ['nullable', 'url', 'max:500', 'regex:#^https?://(business\.facebook\.com/|(www\.)?facebook\.com/latest/inbox)#i'],
+            'messenger_url' => ['nullable', 'url', 'max:500', 'regex:#^https?://(business\.facebook\.com/|(www\.)?facebook\.com/latest/inbox|(app\.)?manychat\.com/fb[0-9]+/chat/)#i'],
             'name' => ['required', 'string', 'max:255'],
             'contact_person' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:30'],

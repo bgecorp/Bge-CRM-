@@ -27,7 +27,7 @@ class Conversations
 
     private const DETAIL_KEYS = ['store_name', 'owner_name', 'phone', 'address'];
 
-    public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings) {}
+    public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings, private ManyChatSettings $manychat) {}
 
     public function start(string $channel, ?string $externalId, ?string $name): MessengerConversation
     {
@@ -53,7 +53,7 @@ class Conversations
         $now = now();
 
         $due = $conversation->answer_due_at;
-        if (! $conversation->bot_paused) {
+        if (! $conversation->bot_paused && $this->botAnswers($conversation)) {
             // A staff member in the chat gets a head start; otherwise the bot answers at once.
             $staffActive = $conversation->last_staff_at
                 && $conversation->last_staff_at->gt($now->copy()->subMinutes(config('messenger_bot.conversation.staff_active_minutes')));
@@ -78,6 +78,31 @@ class Conversations
         $conversation->update(['last_staff_at' => now(), 'answer_due_at' => null, 'needs_human' => false, 'human_reason' => null]);
 
         return $message;
+    }
+
+    /** Test chats are always answered. Real chats only while the owner has the bot switched on. */
+    private function botAnswers(MessengerConversation $conversation): bool
+    {
+        return $conversation->channel === 'test' || ($conversation->channel === 'manychat' && $this->manychat->enabled());
+    }
+
+    private function overDailyLimit(MessengerConversation $conversation): bool
+    {
+        return $conversation->channel !== 'test'
+            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>', now()->subDay())->count() >= config('messenger_bot.manychat.max_bot_replies_per_day');
+    }
+
+    /**
+     * A staff member replies to a real chat from the Conversations page. It is sent to the
+     * customer first; only a reply that really went out counts as "staff are in this chat".
+     */
+    public function staffReply(MessengerConversation $conversation, string $text): ?MessengerMessage
+    {
+        if ($conversation->channel === 'manychat') {
+            $this->manyChatClient()->sendText((string) $conversation->external_id, $text);
+        }
+
+        return $this->staffMessage($conversation, $text);
     }
 
     public function setPaused(MessengerConversation $conversation, bool $paused): void
@@ -108,6 +133,17 @@ class Conversations
     public function answer(MessengerConversation $conversation): bool
     {
         if ($conversation->bot_paused || $conversation->answer_due_at === null || $conversation->answer_due_at->isFuture()) {
+            return false;
+        }
+        if (! $this->botAnswers($conversation)) {
+            // The owner turned the bot off for real chats: staff answer, nothing stays queued.
+            $conversation->update(['answer_due_at' => null]);
+
+            return false;
+        }
+        if ($this->overDailyLimit($conversation)) {
+            $conversation->update(['answer_due_at' => null, 'needs_human' => true, 'human_reason' => 'The bot has answered this customer very many times today, so it stopped. Please take over this chat.']);
+
             return false;
         }
         // Claim the chat so a second process (the scheduler and a web request) cannot answer it too.
@@ -168,8 +204,36 @@ class Conversations
         if ($conversation->channel === 'test') {
             return;
         }
-        // The Messenger connection plugs in here.
-        Log::info('Messenger reply not delivered: no connection for this channel yet', ['conversation' => $conversation->id, 'channel' => $conversation->channel]);
+        if ($conversation->channel !== 'manychat') {
+            Log::info('Messenger reply not delivered: no connection for this channel', ['conversation' => $conversation->id, 'channel' => $conversation->channel]);
+
+            return;
+        }
+        try {
+            $this->manyChatClient()->sendText((string) $conversation->external_id, $text);
+        } catch (RuntimeException $e) {
+            // The reply is saved here but the customer did not get it: a person must step in.
+            Log::warning('ManyChat could not deliver the reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+            $conversation->update([
+                'bot_error' => mb_substr($e->getMessage(), 0, 500),
+                'needs_human' => true,
+                'human_reason' => 'The bot\'s reply could not be sent through ManyChat, so the customer has not received it. Please reply to them yourself.',
+            ]);
+        }
+    }
+
+    private function manyChatClient(): object
+    {
+        // Tests bind a fake sender here.
+        if (app()->bound('manychat.client')) {
+            return app('manychat.client');
+        }
+        $key = $this->manychat->apiKey();
+        if (! $key) {
+            throw new RuntimeException('No ManyChat API key is saved (Settings > ManyChat connection).');
+        }
+
+        return new ManyChatClient($key);
     }
 
     private function store(MessengerConversation $conversation, string $sender, ?string $text, ?array $image = null, ?string $externalId = null): MessengerMessage
@@ -347,6 +411,7 @@ class Conversations
             'owner_name' => $details['owner_name'] ?? $conversation->customer_name,
             'phone' => $details['phone'] ?? null,
             'address' => $details['address'] ?? null,
+            'messenger_url' => $conversation->chat_url,
             'external_id' => "conversation:{$conversation->id}",
             'notes' => "From Messenger conversation #{$conversation->id}.",
         ], $photos, $permit, 'messenger');
