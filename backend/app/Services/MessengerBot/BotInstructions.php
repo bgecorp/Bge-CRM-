@@ -47,6 +47,27 @@ class BotInstructions
         return self::normalize($this->latest()?->content ?? config('messenger_bot.draft'));
     }
 
+    /**
+     * The owner's rule: the instructions never name the company, only LongLife. Rewrites the
+     * instructions in use and saves them as a new version (earlier versions stay in the history,
+     * so the old wording can be read or restored). Returns true when something was changed.
+     */
+    public function removeCompanyName(): bool
+    {
+        $latest = $this->latest();
+        if (! $latest) {
+            return false;
+        }
+        $before = self::normalize($latest->content);
+        $after = array_map(fn (string $text) => Conversations::withoutCompanyName($text), $before);
+        if ($after === $before) {
+            return false;
+        }
+        BotInstructionVersion::create(['content' => $after, 'saved_by' => null, 'restored_from' => null]);
+
+        return true;
+    }
+
     /** Saves a new version unless nothing changed. Returns the version in use. */
     public function save(array $content, ?int $userId, ?int $restoredFrom = null): BotInstructionVersion
     {

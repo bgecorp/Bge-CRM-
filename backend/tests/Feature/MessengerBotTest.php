@@ -206,6 +206,29 @@ class MessengerBotTest extends TestCase
         $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [$img]])->assertStatus(403);
     }
 
+    public function test_the_company_name_is_taken_out_of_the_saved_instructions_as_a_new_version(): void
+    {
+        $service = app(BotInstructions::class);
+        // Nothing saved yet: nothing to rewrite.
+        $this->assertFalse($service->removeCompanyName());
+
+        $service->save($this->instructions([
+            'faqs' => "Q: Sino kayo?\nA: BGE Corporation, a distributor of beverages since 2018.",
+            'offer' => 'Free packs from BGE. Order at https://bgecorpsales.com/order',
+        ]), null);
+        $this->assertTrue($service->removeCompanyName());
+
+        $this->assertSame(2, BotInstructionVersion::count());
+        $now = $service->current();
+        $this->assertSame("Q: Sino kayo?\nA: LongLife, a distributor of beverages since 2018.", $now['faqs']);
+        $this->assertSame('Free packs from LongLife. Order at https://bgecorpsales.com/order', $now['offer']);
+        // The earlier wording is still in the history.
+        $this->assertStringContainsString('BGE Corporation', BotInstructionVersion::first()->content['faqs']);
+        // A second run changes nothing.
+        $this->assertFalse($service->removeCompanyName());
+        $this->assertSame(2, BotInstructionVersion::count());
+    }
+
     public function test_fixed_rules_come_first_and_empty_sections_are_left_out(): void
     {
         $prompt = BotPrompt::build($this->instructions(['never_say' => 'No health claims.']));
