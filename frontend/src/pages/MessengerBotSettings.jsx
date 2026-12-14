@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Badge, Panel, useApi } from '../components.jsx';
 import BotPicturesPanel from './BotPicturesPanel.jsx';
+import AutoApprovePanel from './AutoApprovePanel.jsx';
 import FollowUpsPanel from './FollowUpsPanel.jsx';
 import PhotoCheckPanel from './PhotoCheckPanel.jsx';
 
@@ -111,6 +112,8 @@ export default function MessengerBotSettings() {
       </Panel>
 
       <FollowUpsPanel />
+
+      <AutoApprovePanel />
 
       <BotPicturesPanel />
 

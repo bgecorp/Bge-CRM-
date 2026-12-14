@@ -30,7 +30,7 @@ export default function Applications() {
 
   return (
     <>
-      <PageHeader title="Applications" subtitle="Stores applying for the free trial. Claude checks the photos; you decide.">
+      <PageHeader title="Applications" subtitle="Stores applying for the free trial. Claude checks the photos; you decide, unless automatic approval is on in Settings.">
         <button className="btn btn-primary" onClick={() => setAdding(true)}>Add application</button>
       </PageHeader>
 
@@ -70,7 +70,8 @@ export default function Applications() {
                   <td className="keep">
                     <span className={`tag tag-${STATUS[a.status]?.tone}`}>{STATUS[a.status]?.label}</span>
                     {a.category && <div className="muted small">{CATEGORY_LABELS[a.category]}</div>}
-                    {a.reviewer && <div className="muted small">by {a.reviewer.name}</div>}
+                    {a.auto_approved ? <div className="muted small">by the AI check</div> : a.reviewer && <div className="muted small">by {a.reviewer.name}</div>}
+                    {a.status === 'new' && a.check?.auto_hold && <div className="muted small">Waits for you: {a.check.auto_hold}</div>}
                   </td>
                   <td className="right"><button className="btn btn-small" onClick={(e) => { e.stopPropagation(); setOpenId(a.id); }}>{a.status === 'new' ? 'Review' : 'Open'}</button></td>
                 </tr>
@@ -183,7 +184,8 @@ function Review({ id, onClose, onChanged }) {
 
         <div>
           <dl className="bot-result-list app-details">
-            <dt>Status</dt><dd><span className={`tag tag-${STATUS[a.status]?.tone}`}>{STATUS[a.status]?.label}</span>{a.reviewer && <span className="muted small"> by {a.reviewer.name}, {when(a.reviewed_at)}</span>}</dd>
+            <dt>Status</dt><dd><span className={`tag tag-${STATUS[a.status]?.tone}`}>{STATUS[a.status]?.label}</span>{a.auto_approved ? <span className="muted small"> by the AI check, {when(a.reviewed_at)}</span> : a.reviewer && <span className="muted small"> by {a.reviewer.name}, {when(a.reviewed_at)}</span>}</dd>
+            {a.status === 'new' && a.check?.auto_hold && (<><dt>Not approved by itself</dt><dd>{a.check.auto_hold}</dd></>)}
             <dt>Owner</dt><dd>{a.owner_name || '-'}</dd>
             <dt>Mobile</dt><dd>{a.phone || '-'}</dd>
             <dt>Address</dt><dd>{a.address || '-'}</dd>

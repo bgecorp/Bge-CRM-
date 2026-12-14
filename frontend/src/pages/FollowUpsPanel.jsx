@@ -76,7 +76,7 @@ export default function FollowUpsPanel() {
         <label className="field checkbox follow-ups-switch">
           <span><input type="checkbox" checked={values.on} onChange={(e) => change({ on: e.target.checked })} /> Message again a customer who has not filled in the form</span>
           <span className="field-hint">
-            When a customer goes quiet, the bot writes to them again, each time with a new angle. It stops as soon as they fill in the form, say they are not interested, or a team member replies. When the customer writes back, the bot answers and the follow-ups start over.
+            When a customer goes quiet, the bot writes to them again, each time with a new angle. It stops only when they fill in the form or say they are not interested; a reply from your team or a “Needs a person” mark does not stop it. When the customer writes back, the bot answers and the follow-ups start over.
           </span>
         </label>
 

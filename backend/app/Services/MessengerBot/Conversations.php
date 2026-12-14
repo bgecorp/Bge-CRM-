@@ -409,6 +409,12 @@ class Conversations
             ->whereNull('checked_at')->whereNull('check_error')->with('files')->limit($limit)->get();
         foreach ($pending as $application) {
             $this->applications->check($application, $this->client());
+            // Real Messenger chats only: an approval in a test chat would make a customer out of a test.
+            $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
+            if ($conversation?->channel === 'manychat' && $this->applications->autoApprove($application)) {
+                // Nobody on the team approved it, so the chat tells them what is left to do.
+                $this->noteForTeam($conversation, 'Approved automatically by the AI check. Message the customer that they are approved and send the free packs.');
+            }
         }
 
         return $pending->count();
@@ -917,15 +923,20 @@ class Conversations
     private function toolAskTeam(MessengerConversation $conversation, array $input): string
     {
         $reason = is_scalar($input['reason'] ?? null) ? mb_substr(trim((string) $input['reason']), 0, 500) : '';
-        $reason = $reason !== '' ? $reason : 'The bot asked for a team member.';
-        // Notes the team has not handled yet are kept: the new one goes in front, a repeat is not added twice.
+        $this->noteForTeam($conversation, $reason !== '' ? $reason : 'The bot asked for a team member.');
+
+        return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
+    }
+
+    /** Flags the chat "Needs a person" with this note. Notes the team has not handled yet are kept. */
+    private function noteForTeam(MessengerConversation $conversation, string $reason): void
+    {
+        // The new note goes in front; a repeat is not added twice.
         $earlier = $conversation->needs_human ? trim((string) $conversation->human_reason) : '';
         if ($earlier !== '') {
             $reason = str_contains($earlier, $reason) ? $earlier : mb_substr($reason.' | '.$earlier, 0, 500);
         }
         $conversation->update(['needs_human' => true, 'human_reason' => $reason]);
-
-        return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
     }
 
     private function toolStopFollowUps(MessengerConversation $conversation): string

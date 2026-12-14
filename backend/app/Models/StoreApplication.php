@@ -11,10 +11,10 @@ class StoreApplication extends Model
 
     protected $fillable = [
         'source', 'status', 'store_name', 'owner_name', 'phone', 'address', 'messenger_url', 'external_id', 'notes',
-        'check', 'checked_at', 'check_error', 'category', 'stated_category', 'review_notes', 'reviewed_by', 'reviewed_at', 'store_id',
+        'check', 'checked_at', 'check_error', 'category', 'stated_category', 'review_notes', 'reviewed_by', 'reviewed_at', 'auto_approved', 'store_id',
     ];
 
-    protected $casts = ['check' => 'array', 'checked_at' => 'datetime', 'reviewed_at' => 'datetime'];
+    protected $casts = ['check' => 'array', 'checked_at' => 'datetime', 'reviewed_at' => 'datetime', 'auto_approved' => 'boolean'];
 
     protected $hidden = ['external_id'];
 

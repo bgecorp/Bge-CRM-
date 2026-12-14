@@ -40,6 +40,11 @@ class CrmSettings
         // No follow-ups between these hours (Manila time, 0-23). The same hour twice = no quiet hours.
         'messenger_follow_up_quiet_from' => 21,
         'messenger_follow_up_quiet_to' => 7,
+        // Applications: a Messenger application whose AI check found nothing to look at is approved
+        // without waiting for a person. Off until the owner switches it on.
+        'applications_auto_approve' => false,
+        // No more than this many automatic approvals in one day (Manila time); the rest wait for a person.
+        'applications_auto_approve_daily_limit' => 20,
     ];
 
     public const RULES = [
@@ -58,6 +63,8 @@ class CrmSettings
         'messenger_follow_up_minutes' => ['string', 'max:80', 'regex:/^\s*(?:[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)(?:\s*,\s*(?:[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)){0,9}\s*$/'],
         'messenger_follow_up_quiet_from' => ['integer', 'min:0', 'max:23'],
         'messenger_follow_up_quiet_to' => ['integer', 'min:0', 'max:23'],
+        'applications_auto_approve' => ['boolean'],
+        'applications_auto_approve_daily_limit' => ['integer', 'min:1', 'max:500'],
     ];
     private ?array $cache = null;
 
