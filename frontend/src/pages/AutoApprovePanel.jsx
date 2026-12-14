@@ -11,7 +11,12 @@ export default function AutoApprovePanel() {
   const [busy, setBusy] = useState(false);
 
   if (!data) return null;
-  const values = form ?? { on: !!data.applications_auto_approve, limit: String(data.applications_auto_approve_daily_limit) };
+  const values = form ?? {
+    on: !!data.applications_auto_approve,
+    limit: String(data.applications_auto_approve_daily_limit),
+    tell: !!data.applications_approved_message_on,
+    message: data.applications_approved_message,
+  };
   const change = (patch) => {
     setSaved(false);
     setError('');
@@ -26,9 +31,19 @@ export default function AutoApprovePanel() {
       setError('The daily limit must be a number from 1 to 500.');
       return;
     }
+    const message = values.message.trim();
+    if (message.length < 10 || message.length > 1000) {
+      setError('The message to the customer must be 10 to 1,000 characters long.');
+      return;
+    }
     setBusy(true);
     try {
-      await api.put('/settings', { applications_auto_approve: values.on, applications_auto_approve_daily_limit: limit });
+      await api.put('/settings', {
+        applications_auto_approve: values.on,
+        applications_auto_approve_daily_limit: limit,
+        applications_approved_message_on: values.tell,
+        applications_approved_message: message,
+      });
       setForm(null);
       setSaved(true);
       reload();
@@ -47,7 +62,7 @@ export default function AutoApprovePanel() {
           <span className="field-hint">
             An application from Messenger is approved by itself when the AI check is highly sure of the store type, a business permit was sent and can be read,
             and the check has no concern about the photos or the permit. Every other application waits in Applications for a person, as before.
-            An approved chat is marked “Needs a person”, so your team knows to message the customer and send the free packs.
+            An approved chat is marked “Needs a person”, so your team knows to send the free packs.
           </span>
         </label>
 
@@ -57,6 +72,22 @@ export default function AutoApprovePanel() {
           <span>applications a day by itself. The rest wait for a person.</span>
         </div>
 
+        <label className="field checkbox follow-ups-switch">
+          <span><input type="checkbox" checked={values.tell} onChange={(e) => change({ tell: e.target.checked })} /> Tell the customer in Messenger that they are approved</span>
+          <span className="field-hint">
+            Right after the AI check approves an application, the bot sends the message below in the same chat.
+            If it cannot be sent, the chat says so and your team messages the customer. Applications a person approves get no automatic message.
+          </span>
+        </label>
+
+        <label className="field">
+          <span>Message to the customer</span>
+          <textarea rows="4" maxLength="1000" value={values.message} onChange={(e) => change({ message: e.target.value })} />
+          <span className="field-hint">
+            {'{store}'} becomes the store’s name and {'{name}'} the owner’s name. Leave out the number of packs, prices and delivery dates, unless they are the same for every customer.
+          </span>
+        </label>
+
         <p className="muted small">
           It also waits for a person when the mobile number is already on a customer, or on an application your team approved or rejected before.
           Test chats are never approved this way. It adds no AI cost: it uses the check every application already gets.
@@ -64,7 +95,12 @@ export default function AutoApprovePanel() {
 
         <div className="form-actions">
           {error && <span className="field-error">{error}</span>}
-          {saved && <span className="muted">Saved. {data.applications_auto_approve ? 'Automatic approval is on.' : 'Automatic approval is off.'}</span>}
+          {saved && (
+            <span className="muted">
+              Saved. {data.applications_auto_approve ? 'Automatic approval is on.' : 'Automatic approval is off.'}
+              {data.applications_auto_approve && (data.applications_approved_message_on ? ' The bot tells the customer.' : ' The customer gets no automatic message.')}
+            </span>
+          )}
           <button className="btn btn-primary" disabled={!form || busy}>Save</button>
         </div>
       </form>

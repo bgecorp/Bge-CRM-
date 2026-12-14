@@ -13,6 +13,13 @@ const STATUS = {
 };
 const SOURCE = { manual: 'Typed in by staff', messenger: 'Messenger' };
 const MAX_PHOTOS = 4;
+// What happened to the "you are approved" message after an automatic approval.
+const TOLD = {
+  waiting: 'The bot is about to tell the customer',
+  sent: 'Customer told in Messenger',
+  failed: 'Customer NOT told: the message could not be sent',
+  skipped: 'Customer NOT told: message them yourself',
+};
 
 function when(value) {
   return new Date(value).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -77,6 +84,7 @@ export default function Applications() {
                 </tr>
               ))}
             </tbody>
+                    {TOLD[a.approved_message] && <div className="muted small">{TOLD[a.approved_message]}</div>}
           </table>
         )}
       </Panel>
@@ -191,6 +199,7 @@ function Review({ id, onClose, onChanged }) {
             <dt>Address</dt><dd>{a.address || '-'}</dd>
             {a.stated_category && (<><dt>Type the customer picked</dt><dd>{CATEGORY_LABELS[a.stated_category] || a.stated_category}</dd></>)}
             <dt>Received</dt><dd>{when(a.created_at)} · {SOURCE[a.source] || a.source}</dd>
+            {TOLD[a.approved_message] && (<><dt>Approved message</dt><dd>{TOLD[a.approved_message]}</dd></>)}
             {a.messenger_url && (<><dt>Chat</dt><dd><a href={a.messenger_url} target="_blank" rel="noreferrer">Open chat</a></dd></>)}
             {a.notes && (<><dt>Notes</dt><dd>{a.notes}</dd></>)}
             {a.store && (<><dt>Customer record</dt><dd><Link to={`/stores/${a.store.id}`}>{a.store.name}</Link></dd></>)}

@@ -45,6 +45,11 @@ class CrmSettings
         'applications_auto_approve' => false,
         // No more than this many automatic approvals in one day (Manila time); the rest wait for a person.
         'applications_auto_approve_daily_limit' => 20,
+        // The bot tells the customer in Messenger, right after an automatic approval, that they are approved.
+        'applications_approved_message_on' => false,
+        // The owner's wording for it. {store} becomes the store's name, {name} the owner's name.
+        // No number of packs, price or delivery date in it: those live in the bot's instructions.
+        'applications_approved_message' => "Good news po! 🎉 Approved na po ang {store} para sa free packs ng LongLife Corn Coffee. Ihahanda na po namin at ipapadala sa address na nilagay n'yo sa form. Kung may tanong po kayo, i-message lang kami dito. Salamat po! ☕",
     ];
 
     public const RULES = [
@@ -65,6 +70,8 @@ class CrmSettings
         'messenger_follow_up_quiet_to' => ['integer', 'min:0', 'max:23'],
         'applications_auto_approve' => ['boolean'],
         'applications_auto_approve_daily_limit' => ['integer', 'min:1', 'max:500'],
+        'applications_approved_message_on' => ['boolean'],
+        'applications_approved_message' => ['string', 'min:10', 'max:1000'],
     ];
     private ?array $cache = null;
 

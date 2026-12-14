@@ -96,6 +96,10 @@ class StoreApplications
             return false;
         }
         $this->approve($application, $check['store_type'], trim('Approved automatically: the AI check found nothing to review. '.($check['summary'] ?? '')), null, true);
+        if ($this->settings->get('applications_approved_message_on')) {
+            // The chat sends it (Conversations::sendApprovedMessages), once the bot has nothing else waiting there.
+            $application->update(['approved_message' => 'waiting']);
+        }
 
         return true;
     }

@@ -112,6 +112,10 @@ TXT;
                 ? '' : '. It has no permit picture yet: if the customer sends one, call submit_application again with it'),
             default => "decided by the team ({$application->status}). Do not tell the customer the result; the team will tell them",
         };
+        if ($application?->status === 'approved' && $application->approved_message === 'sent') {
+            // The approved message (the owner's wording) went out in this chat, so the result is no secret here.
+            $status = 'approved, and the customer was told so in this chat. If they ask, confirm that it is approved and that the team will send their free packs. What is in the kit and how long delivery takes come only from the owner\'s instructions';
+        }
         $name = $conversation->customer_name ?: 'unknown';
         // The owner's pictures the bot already sent here. The line is there only when there are any.
         $sent = $conversation->messages()->where('sender', 'bot')->whereNotNull('image_label')->pluck('image_label')->unique()->values();

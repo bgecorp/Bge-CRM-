@@ -413,11 +413,65 @@ class Conversations
             $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
             if ($conversation?->channel === 'manychat' && $this->applications->autoApprove($application)) {
                 // Nobody on the team approved it, so the chat tells them what is left to do.
-                $this->noteForTeam($conversation, 'Approved automatically by the AI check. Message the customer that they are approved and send the free packs.');
+                $this->noteForTeam($conversation, $application->approved_message === 'waiting'
+                    ? 'Approved automatically by the AI check. The bot tells the customer; send the free packs.'
+                    : 'Approved automatically by the AI check. Message the customer that they are approved and send the free packs.');
+            }
+        }
+        $this->sendApprovedMessages();
+
+        return $pending->count();
+    }
+
+    /**
+     * Tells the customers the AI check approved that they are approved, in the owner's wording
+     * (Settings > Automatic approval). It waits while the bot still owes the chat an answer, so the
+     * good news never lands in front of the bot's "we received your form". Each application gets one try.
+     */
+    public function sendApprovedMessages(int $limit = 5): int
+    {
+        $sent = 0;
+        foreach (StoreApplication::where('status', 'approved')->where('approved_message', 'waiting')->limit($limit)->get() as $application) {
+            $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
+            if ($conversation === null || $conversation->channel !== 'manychat') {
+                $application->update(['approved_message' => 'skipped']);
+
+                continue;
+            }
+            $why = match (true) {
+                ! $this->insideMessagingWindow($conversation, now()) => 'more than a day passed since the customer last wrote',
+                $conversation->bot_paused => 'the bot is paused in this chat',
+                ! $this->botAnswers($conversation) => 'the bot is switched off',
+                default => null,
+            };
+            if ($why !== null) {
+                $application->update(['approved_message' => 'skipped']);
+                $this->noteForTeam($conversation, "Approved automatically, but the customer was not told ({$why}). Message them that they are approved and send the free packs.");
+
+                continue;
+            }
+            if ($conversation->answer_due_at !== null || $conversation->answering_at?->gt(now()->subMinutes(3))) {
+                continue; // The bot answers the customer first; the next look sends this.
+            }
+
+            $text = self::withoutCompanyName(strtr((string) $this->settings->get('applications_approved_message'), [
+                '{store}' => trim((string) $application->store_name) ?: "tindahan n'yo",
+                '{name}' => trim((string) $application->owner_name),
+            ]));
+            // A missing name must not leave a gap such as "Good news po, !".
+            $text = trim(preg_replace(['/ +([,!?.])/', '/,(?=[!?.])/', '/ {2,}/'], ['$1', '', ' '], $text));
+            $this->store($conversation, 'bot', $text);
+            $conversation->update(['last_bot_at' => now()]);
+            if ($this->deliver($conversation, $text)) {
+                $application->update(['approved_message' => 'sent']);
+                $sent++;
+            } else {
+                $application->update(['approved_message' => 'failed']);
+                $this->noteForTeam($conversation->refresh(), 'Approved automatically, but the approved message could not be sent. Message the customer that they are approved and send the free packs.');
             }
         }
 
-        return $pending->count();
+        return $sent;
     }
 
     /** The form can be filled in (again) until the team has decided the application. */

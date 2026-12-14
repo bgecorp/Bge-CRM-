@@ -7,7 +7,9 @@ use App\Models\Store;
 use App\Models\StoreApplication;
 use App\Models\User;
 use App\Services\CrmSettings;
+use App\Services\MessengerBot\BotPrompt;
 use App\Services\MessengerBot\Conversations;
+use App\Services\MessengerBot\ManyChatSettings;
 use App\Services\MessengerBot\StoreApplications;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -209,5 +211,150 @@ class AutoApprovalTest extends TestCase
 
         $this->signIn(User::REPRESENTATIVE);
         $this->putJson('/api/settings', ['applications_auto_approve' => false])->assertStatus(403);
+    }
+
+    /** Records what the bot sends to Messenger. */
+    private function fakeManyChat(bool $refuse = false): object
+    {
+        $fake = new class
+        {
+            public array $sent = [];
+
+            public bool $refuse = false;
+
+            public function sendText(string $subscriberId, string $text): void
+            {
+                if ($this->refuse) {
+                    throw new \RuntimeException('ManyChat error: outside the messaging window.');
+                }
+                $this->sent[] = $text;
+            }
+        };
+        $fake->refuse = $refuse;
+        app()->instance('manychat.client', $fake);
+        app(ManyChatSettings::class)->setEnabled(true);
+
+        return $fake;
+    }
+
+    private function tellCustomers(string $message = 'Good news po, {name}! Approved na po ang {store}.'): void
+    {
+        $this->switchOn();
+        app(CrmSettings::class)->update(['applications_approved_message_on' => true, 'applications_approved_message' => $message]);
+    }
+
+    public function test_the_customer_is_told_right_after_an_automatic_approval(): void
+    {
+        $this->tellCustomers();
+        $manychat = $this->fakeManyChat();
+        $application = $this->applied();
+        $this->chatOf($application)->update(['last_customer_at' => now()]);
+        $this->check();
+
+        $this->assertSame(['Good news po, Nena Cruz! Approved na po ang Aling Nena Store.'], $manychat->sent);
+        $this->assertSame('sent', $application->refresh()->approved_message);
+        $chat = $this->chatOf($application);
+        $this->assertSame('Good news po, Nena Cruz! Approved na po ang Aling Nena Store.', $chat->messages()->where('sender', 'bot')->sole()->text);
+        // The team still has the packs to send, and knows the customer was told.
+        $this->assertSame('Approved automatically by the AI check. The bot tells the customer; send the free packs.', $chat->human_reason);
+        // The bot may now confirm it when the customer asks.
+        $this->assertStringContainsString('approved, and the customer was told so in this chat', BotPrompt::state($chat));
+
+        // It is sent once.
+        $this->assertSame(0, app(Conversations::class)->sendApprovedMessages());
+        $this->assertCount(1, $manychat->sent);
+        $this->signIn();
+        $this->getJson("/api/applications/{$application->id}")->assertOk()->assertJsonPath('approved_message', 'sent');
+    }
+
+    public function test_no_message_goes_out_while_its_switch_is_off(): void
+    {
+        $this->switchOn();
+        $manychat = $this->fakeManyChat();
+        $application = $this->applied();
+        $this->chatOf($application)->update(['last_customer_at' => now()]);
+        $this->check();
+
+        $this->assertSame('approved', $application->refresh()->status);
+        $this->assertNull($application->approved_message);
+        $this->assertSame([], $manychat->sent);
+        $this->assertStringContainsString('Do not tell the customer the result', BotPrompt::state($this->chatOf($application)));
+
+        // Switching it on later does not message customers who were approved before.
+        app(CrmSettings::class)->update(['applications_approved_message_on' => true]);
+        $this->assertSame(0, app(Conversations::class)->sendApprovedMessages());
+        $this->assertSame([], $manychat->sent);
+    }
+
+    public function test_the_message_waits_until_the_bot_has_answered_the_customer(): void
+    {
+        $this->tellCustomers();
+        $manychat = $this->fakeManyChat();
+        $application = $this->applied();
+        // The customer's form message is still waiting for the bot's "we received it".
+        $this->chatOf($application)->update(['last_customer_at' => now(), 'answer_due_at' => now()]);
+        $this->check();
+
+        $this->assertSame('waiting', $application->refresh()->approved_message);
+        $this->assertSame([], $manychat->sent);
+
+        $this->chatOf($application)->update(['answer_due_at' => null]);
+        $this->assertSame(1, app(Conversations::class)->sendApprovedMessages());
+        $this->assertSame('sent', $application->refresh()->approved_message);
+        $this->assertCount(1, $manychat->sent);
+    }
+
+    public function test_the_team_is_told_when_the_message_cannot_reach_the_customer(): void
+    {
+        $this->tellCustomers();
+
+        // ManyChat refuses it.
+        $manychat = $this->fakeManyChat(refuse: true);
+        $refused = $this->applied('0917 000 0001');
+        $this->chatOf($refused)->update(['last_customer_at' => now()]);
+        $this->check();
+        $this->assertSame('failed', $refused->refresh()->approved_message);
+        $this->assertStringStartsWith('Approved automatically, but the approved message could not be sent. Message the customer that they are approved and send the free packs.', $this->chatOf($refused)->human_reason);
+        // One try only.
+        $this->assertSame(0, app(Conversations::class)->sendApprovedMessages());
+
+        // Messenger's day has passed since the customer last wrote.
+        $manychat = $this->fakeManyChat();
+        $late = $this->applied('0917 000 0002');
+        $this->chatOf($late)->update(['last_customer_at' => now()->subHours(30)]);
+        $this->check();
+        $this->assertSame('skipped', $late->refresh()->approved_message);
+        $this->assertStringStartsWith('Approved automatically, but the customer was not told (more than a day passed since the customer last wrote).', $this->chatOf($late)->human_reason);
+
+        // A person paused the bot in the chat.
+        $paused = $this->applied('0917 000 0003');
+        $this->chatOf($paused)->update(['last_customer_at' => now(), 'bot_paused' => true]);
+        $this->check();
+        $this->assertSame('skipped', $paused->refresh()->approved_message);
+        $this->assertStringContainsString('the bot is paused in this chat', $this->chatOf($paused)->human_reason);
+        $this->assertSame([], $manychat->sent);
+    }
+
+    public function test_the_company_name_and_a_missing_name_never_reach_the_customer(): void
+    {
+        $this->tellCustomers('Good news po, {name}! Approved na po ang {store}. Salamat po mula sa BGE Corporation!');
+        $manychat = $this->fakeManyChat();
+        $chat = app(Conversations::class)->start('manychat', '777', 'Nena Cruz');
+        $application = app(StoreApplications::class)->create([
+            'store_name' => 'Aling Nena Store', 'owner_name' => '', 'phone' => '0917 123 4567', 'stated_category' => 'small_sari_sari',
+        ], [self::IMG], self::IMG, 'messenger');
+        $chat->update(['store_application_id' => $application->id, 'last_customer_at' => now()]);
+        $this->check();
+
+        $this->assertSame(['Good news po! Approved na po ang Aling Nena Store. Salamat po mula sa LongLife!'], $manychat->sent);
+    }
+
+    public function test_the_owner_edits_the_message_in_settings(): void
+    {
+        $this->signIn();
+        $this->putJson('/api/settings', ['applications_approved_message_on' => true, 'applications_approved_message' => 'Approved na po ang {store}! Salamat po.'])
+            ->assertOk()->assertJsonPath('applications_approved_message_on', true)->assertJsonPath('applications_approved_message', 'Approved na po ang {store}! Salamat po.');
+        $this->putJson('/api/settings', ['applications_approved_message' => 'Hi'])->assertStatus(422);
+        $this->assertFalse(CrmSettings::DEFAULTS['applications_approved_message_on']);
     }
 }
