@@ -911,7 +911,7 @@ class Conversations
         $this->sendApplication($conversation, $photos, $permit);
 
         return 'The application is saved for the team to review'.($permit ? '.' : ' (no permit yet; the customer may still send one, then submit again).')
-            .' Tell the customer it was received and that the team will review it. Do not say it is approved.';
+            .' Tell the customer it was received, that the team will review it within a day, and that once it is approved we will message them here in Messenger about sending their free packs. Do not say it is approved.';
     }
 
     private function toolAskTeam(MessengerConversation $conversation, array $input): string

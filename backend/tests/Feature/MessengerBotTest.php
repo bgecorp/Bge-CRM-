@@ -208,6 +208,20 @@ class MessengerBotTest extends TestCase
         $this->postJson('/api/messenger-bot/photo-check', ['instructions' => $this->instructions(), 'store_photos' => [$img]])->assertStatus(403);
     }
 
+    public function test_the_bot_says_review_is_within_a_day_and_that_a_picture_needs_no_form(): void
+    {
+        $prompt = BotPrompt::live(config('messenger_bot.draft'), app(Conversations::class)->start('test', null, 'Nena Cruz'));
+        // After the form or the application: received, reviewed within a day, a message once approved.
+        $received = 'say it was received, that the team will review it within a day, and that once it is approved we will message them here in Messenger about sending their free packs';
+        $this->assertSame(2, substr_count($prompt, $received));
+        $this->assertStringContainsString('never say it is approved', $prompt);
+        // Asking for a picture after the form: it comes in the chat, the form is not needed again.
+        $this->assertStringContainsString('tell them to send it right here in the chat and that they do not need to fill in the form again', $prompt);
+        $this->assertStringContainsString("hindi n'yo na kailangang sagutan ulit ang form", $prompt);
+        // The default instructions no longer say the opposite.
+        $this->assertStringNotContainsString('Do not say when it will be approved', json_encode(config('messenger_bot')));
+    }
+
     public function test_after_the_form_a_store_owner_is_asked_for_the_store_picture_and_the_permit(): void
     {
         $chats = app(Conversations::class);

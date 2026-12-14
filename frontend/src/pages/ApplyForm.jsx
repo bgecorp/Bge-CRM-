@@ -285,8 +285,20 @@ export default function ApplyForm({ token }) {
           </>
         ) : (
           <>
-            <p>Natanggap na namin ang detalye ng tindahan ninyo.</p>
-            <p>Pwede n’yo na pong isara ang page na ito at bumalik sa Messenger para ituloy ang application.</p>
+            <p>Natanggap na namin ang application ninyo.</p>
+            {/* The form insists on the store picture; the permit is the one that can still be missing. */}
+            {/* "i‑me‑message" is written with hyphens that do not break, so a phone keeps the word in one piece. */}
+            {pictures.permit || (info.pictures && info.pictures.permit) ? (
+              <>
+                <p>Titingnan po ito ng team namin sa loob ng isang araw. Kapag approved na, i‑me‑message namin kayo sa Messenger para sa padala ng free packs ninyo.</p>
+                <p>Pwede n’yo na pong isara ang page na ito.</p>
+              </>
+            ) : (
+              <>
+                <p>Konti na lang po! I-send lang sa Messenger ang picture ng business permit ninyo (pwede po ang expired), hindi n’yo na kailangang sagutan ulit ang form.</p>
+                <p>Titingnan po ng team namin ang application sa loob ng isang araw. Kapag approved na, i‑me‑message namin kayo sa Messenger para sa padala ng free packs ninyo.</p>
+              </>
+            )}
           </>
         )}
       </div>
