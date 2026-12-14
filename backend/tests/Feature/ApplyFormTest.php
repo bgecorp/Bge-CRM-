@@ -209,6 +209,59 @@ class ApplyFormTest extends TestCase
         $this->postJson('/api/apply/'.str_repeat('a', 40), self::GOOD)->assertNotFound();
     }
 
+    public function test_the_form_page_arrives_with_this_customers_details_already_inside(): void
+    {
+        $this->fakeClaude([]);
+        $token = substr($this->chatWithForm($this->fakeManyChat()), strlen('/api/apply/'));
+        $file = tempnam(sys_get_temp_dir(), 'apply');
+        file_put_contents($file, '<!doctype html><html><head><title>Form</title><script>/* the page asks the server here */</script></head><body><div id="root"></div></body></html>');
+        config(['messenger_bot.form.page_file' => $file]);
+
+        $page = $this->get('/apply/'.$token.'?as=agent')->assertOk()->assertHeader('Content-Type', 'text/html; charset=UTF-8');
+        // Never kept anywhere, and no cookie comes with it.
+        $this->assertStringContainsString('no-store', $page->headers->get('Cache-Control'));
+        $this->assertSame([], $page->headers->getCookies());
+        $html = $page->getContent();
+        // The answer sits in front of the page's own script.
+        $this->assertTrue(strpos($html, 'window.__applyInfo=') < strpos($html, '/* the page asks the server here */'));
+        preg_match('/window\.__applyInfo=Promise\.resolve\((.*?)\);<\/script>/s', $html, $found);
+        $info = json_decode($found[1], true);
+        $this->assertTrue($info['ok']);
+        $this->assertSame(200, $info['status']);
+        // The same answer the form would otherwise have to ask for.
+        $this->assertSame($this->getJson('/api/apply/'.$token)->json(), $info['data']);
+
+        // Sent squeezed to a browser that can read it.
+        $squeezed = $this->withHeaders(['Accept-Encoding' => 'gzip'])->get('/apply/'.$token)->assertOk()->assertHeader('Content-Encoding', 'gzip');
+        $this->assertStringContainsString('window.__applyInfo=', gzdecode($squeezed->getContent()));
+        $this->flushHeaders();
+
+        // A made-up link: the page still opens and already knows there is no such form.
+        $html = $this->get('/apply/'.str_repeat('a', 40))->assertOk()->getContent();
+        preg_match('/window\.__applyInfo=Promise\.resolve\((.*?)\);<\/script>/s', $html, $found);
+        $this->assertSame(404, json_decode($found[1], true)['status']);
+        unlink($file);
+    }
+
+    public function test_what_a_customer_typed_cannot_break_out_of_the_form_page(): void
+    {
+        $this->fakeClaude([]);
+        $manychat = $this->fakeManyChat();
+        $path = $this->chatWithForm($manychat);
+        $this->tap($manychat, 'sari_sari')->assertOk();
+        $this->submit($path, ['landmark' => '</script><script>alert(1)</script> & "Aling Nena\'s"'])->assertOk();
+        $file = tempnam(sys_get_temp_dir(), 'apply');
+        file_put_contents($file, '<html><head><script>1</script></head><body></body></html>');
+        config(['messenger_bot.form.page_file' => $file]);
+
+        $html = $this->get('/apply/'.substr($path, strlen('/api/apply/')))->assertOk()->getContent();
+        $this->assertStringNotContainsString('alert(1)</script>', $html);
+        $this->assertSame(2, substr_count($html, '</script>'));
+        preg_match('/window\.__applyInfo=Promise\.resolve\((.*?)\);<\/script>/s', $html, $found);
+        $this->assertSame('</script><script>alert(1)</script> & "Aling Nena\'s"', json_decode($found[1], true)['data']['filled']['landmark']);
+        unlink($file);
+    }
+
     public function test_a_filled_form_saves_the_details_and_the_bot_carries_on_in_messenger(): void
     {
         $claude = $this->fakeClaude(['Hello po! Pakisagutan po ang form.', 'Salamat po! Pakisend po ng picture ng tindahan.']);

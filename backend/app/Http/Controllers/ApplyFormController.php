@@ -24,9 +24,51 @@ class ApplyFormController extends Controller
 
     public function __construct(private Conversations $conversations, private Places $places) {}
 
+    private const NOT_FOUND = 'Hindi po mabuksan ang form na ito. Pakibuksan ulit mula sa button sa Messenger.';
+
+    /**
+     * The form's page with the answer to its first question already inside, so a phone gets the
+     * page and this customer's details in one trip to the server instead of two.
+     */
+    public function page(string $token)
+    {
+        $html = self::pageHtml();
+        abort_if($html === null, 404);
+
+        $conversation = preg_match('/^[A-Za-z0-9]{40}$/', $token) ? MessengerConversation::where('form_token', $token)->first() : null;
+        $info = $conversation
+            ? ['ok' => true, 'status' => 200, 'data' => $this->info($conversation)]
+            : ['ok' => false, 'status' => 404, 'data' => ['message' => self::NOT_FOUND]];
+        // Written with < > & ' " as codes, so nothing a customer typed can end the script or start a tag.
+        $script = '<script>window.__applyInfo=Promise.resolve('.json_encode($info, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).');</script>';
+        // In front of the page's own scripts: they use this answer and ask the server nothing.
+        $at = strpos($html, '<script');
+        $html = $at === false ? $html : substr_replace($html, $script, $at, 0);
+
+        // It holds what this customer filled in before: never kept by a browser or anything in between.
+        return response($html)->header('Content-Type', 'text/html; charset=UTF-8')->header('Cache-Control', 'no-store, private');
+    }
+
+    /** The built form page: in the web root on the live site, in the frontend's build folder on a developer's computer. */
+    private static function pageHtml(): ?string
+    {
+        foreach (array_filter([config('messenger_bot.form.page_file'), public_path('apply.html'), base_path('../frontend/dist/apply.html')]) as $path) {
+            if (is_file($path)) {
+                return (string) file_get_contents($path);
+            }
+        }
+
+        return null;
+    }
+
     public function show(string $token)
     {
-        $conversation = $this->find($token);
+        return response()->json($this->info($this->find($token)));
+    }
+
+    /** What the form needs to open for this customer. */
+    private function info(MessengerConversation $conversation): array
+    {
         $details = $conversation->details ?? [];
 
         $filled = null;
@@ -36,7 +78,7 @@ class ApplyFormController extends Controller
                 : array_merge(array_intersect_key($details, array_flip(self::FIELDS)), ['province' => $details['province_code'] ?? '']);
         }
 
-        return response()->json([
+        return [
             'open' => $this->conversations->formOpen($conversation),
             'submitted' => $conversation->form_submitted_at !== null,
             // Who the customer said they are (sari_sari, grocery, agent), when we know.
@@ -47,7 +89,7 @@ class ApplyFormController extends Controller
             'filled' => $filled,
             // Which pictures they already uploaded with the form (they need not upload them again).
             'pictures' => $this->conversations->formPictures($conversation),
-        ]);
+        ];
     }
 
     /** The cities/municipalities of one province, each with its barangays. */
@@ -207,7 +249,7 @@ class ApplyFormController extends Controller
     private function find(string $token): MessengerConversation
     {
         $conversation = preg_match('/^[A-Za-z0-9]{40}$/', $token) ? MessengerConversation::where('form_token', $token)->first() : null;
-        abort_if($conversation === null, 404, 'Hindi po mabuksan ang form na ito. Pakibuksan ulit mula sa button sa Messenger.');
+        abort_if($conversation === null, 404, self::NOT_FOUND);
 
         return $conversation;
     }

@@ -12,6 +12,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
         then: function () {
             Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/assistant.php');
+            Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/pages.php');
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {

@@ -11,6 +11,8 @@
     <script>
       // Ask the server about this form right away, while the page's own script is still loading.
       (function () {
+        // The live server sends this page with the answer already inside: then there is nothing to ask.
+        if (window.__applyInfo) return;
         var m = location.pathname.match(/^\/apply\/([A-Za-z0-9]{40})\/?$/);
         // The API's address is filled in when the site is built (/api on the live site).
         var api = '%VITE_API_URL%';
