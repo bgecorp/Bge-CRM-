@@ -260,7 +260,7 @@ function Chat({ id, onClose }) {
       </div>
 
       {!c.needs_human && c.bot_error && <div className="conv-alert">Problem on the bot’s last reply: {c.bot_error}</div>}
-      {c.needs_human && <div className="conv-alert">The bot asked for a person: {c.human_reason || 'no reason given'}{c.bot_error ? ` (${c.bot_error})` : ''}</div>}
+      {c.needs_human && <div className="conv-alert">For the team: {c.human_reason || 'no reason given'}{c.bot_error ? ` (${c.bot_error})` : ''}</div>}
       {c.bot_paused && <div className="conv-alert">The bot is off in this chat. Customer messages here wait for your staff until you turn it back on.</div>}
       {c.application && (
         <div className="conv-note">

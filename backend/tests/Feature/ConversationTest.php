@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\MessengerConversation;
 use App\Models\StoreApplication;
 use App\Models\User;
+use App\Services\MessengerBot\BotPrompt;
 use App\Services\MessengerBot\Conversations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -235,6 +236,38 @@ class ConversationTest extends TestCase
 
         // A staff reply clears the flag.
         $this->postJson("/api/conversations/{$id}/staff-message", ['text' => 'Hello po, tungkol sa discount...'])->assertOk()->assertJsonPath('needs_human', false);
+    }
+
+    public function test_every_question_the_bot_leaves_for_the_team_is_kept(): void
+    {
+        $this->signIn();
+        $this->fakeClaude([
+            [$this->tool('ask_team', ['reason' => 'Asks the suggested price to resell at.'])],
+            'Wala pa po akong info diyan, ang team po ang magko-confirm.',
+            [$this->tool('ask_team', ['reason' => 'Asks if an extra tarp can be bought.'])],
+            'Ang team po ang magko-confirm niyan.',
+            [$this->tool('ask_team', ['reason' => 'Asks if an extra tarp can be bought.'])],
+            'Opo, ang team po ang magko-confirm.',
+        ]);
+        $id = $this->chat();
+        // The bot is told to leave the question for the team whenever it says the team will confirm.
+        $prompt = BotPrompt::live(config('messenger_bot.draft'), MessengerConversation::findOrFail($id));
+        $this->assertStringContainsString('every time you tell a customer that the team will confirm something, or that you do not have a detail about LongLife yet', $prompt);
+        $this->assertStringNotContainsString('- Notes already left for the team:', $prompt);
+
+        $this->postJson("/api/conversations/{$id}/customer-message", ['text' => 'Magkano pag ibebenta?'])->assertOk();
+        $this->postJson("/api/conversations/{$id}/answer")->assertOk()->assertJsonPath('human_reason', 'Asks the suggested price to resell at.');
+        // A second question is added in front of the first; the same one again is not added twice.
+        foreach (['Pwede bumili extra tarp?', 'Yung tarp po?'] as $text) {
+            $this->postJson("/api/conversations/{$id}/customer-message", ['text' => $text])->assertOk();
+            $this->postJson("/api/conversations/{$id}/answer")->assertOk()
+                ->assertJsonPath('human_reason', 'Asks if an extra tarp can be bought. | Asks the suggested price to resell at.');
+        }
+        // The bot sees what it already left, so it does not leave it again.
+        $this->assertStringContainsString(
+            '- Notes already left for the team: Asks if an extra tarp can be bought. | Asks the suggested price to resell at.',
+            BotPrompt::live(config('messenger_bot.draft'), MessengerConversation::findOrFail($id)),
+        );
     }
 
     public function test_if_claude_is_down_the_customer_still_gets_a_holding_message_and_staff_are_alerted(): void

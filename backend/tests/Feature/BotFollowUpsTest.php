@@ -300,19 +300,57 @@ class BotFollowUpsTest extends TestCase
         $this->assertNull($this->chat()->follow_up_due_at);
     }
 
-    public function test_a_paused_chat_and_a_chat_waiting_for_a_person_get_none(): void
+    public function test_a_chat_with_a_note_for_the_team_still_gets_them_but_a_paused_chat_gets_none(): void
     {
-        $claude = $this->fakeClaude(['Hello po!']);
-        $this->fakeManyChat();
+        $claude = $this->fakeClaude(['Hello po!', 'Nandiyan pa po ba kayo?']);
+        $manychat = $this->fakeManyChat();
 
         $this->customerSays('Magkano?');
-        $this->chat()->update(['needs_human' => true]);
+        $this->chat()->update(['needs_human' => true, 'human_reason' => 'Asks if an extra tarp can be bought.']);
         Carbon::setTestNow(now()->addMinutes(10));
-        $this->assertSame(0, $this->tick());
+        $this->assertSame(1, $this->tick());
+        $this->assertSame(['Hello po!', 'Nandiyan pa po ba kayo?'], $this->texts($manychat));
+        // The note stays for the team, and the next follow-up is planned.
+        $this->assertTrue($this->chat()->needs_human);
+        $this->assertTrue($this->chat()->follow_up_due_at->equalTo(now()->addMinutes(30)));
 
-        $this->chat()->update(['needs_human' => false, 'bot_paused' => true, 'follow_up_due_at' => now()]);
+        // Only a chat the team paused gets none.
+        $this->chat()->update(['bot_paused' => true, 'follow_up_due_at' => now()]);
         $this->assertSame(0, $this->tick());
-        $this->assertCount(1, $claude->calls);
+        $this->assertCount(2, $claude->calls);
+    }
+
+    public function test_the_bots_own_note_for_the_team_does_not_stop_them(): void
+    {
+        $note = [['type' => 'tool_use', 'id' => 'call_1', 'name' => 'ask_team', 'input' => ['reason' => 'Asks if an extra tarp can be bought, and how much.']]];
+        $this->fakeClaude([$note, 'Wala pa po akong info diyan, ang team po ang magko-confirm.', 'Nandiyan pa po ba kayo?']);
+        $manychat = $this->fakeManyChat();
+
+        $this->customerSays('Pwede bumili extra tarp?');
+        $chat = $this->chat();
+        $this->assertTrue($chat->needs_human);
+        $this->assertSame('Asks if an extra tarp can be bought, and how much.', $chat->human_reason);
+        $this->assertTrue($chat->follow_up_due_at->equalTo(now()->addMinutes(10)));
+
+        Carbon::setTestNow(now()->addMinutes(10));
+        $this->assertSame(1, $this->tick());
+        $this->assertSame('Nandiyan pa po ba kayo?', last($this->texts($manychat)));
+    }
+
+    public function test_a_reply_from_the_team_does_not_stop_them(): void
+    {
+        $this->fakeClaude(['Hello po!', 'Nandiyan pa po ba kayo?']);
+        $manychat = $this->fakeManyChat();
+
+        $this->customerSays('Magkano?');
+        Carbon::setTestNow(now()->addMinutes(4));
+        app(Conversations::class)->staffMessage($this->chat(), 'Hello po, ₱68 po kada pack.');
+        // The next follow-up is counted from the team's reply.
+        $this->assertTrue($this->chat()->follow_up_due_at->equalTo(now()->addMinutes(10)));
+
+        Carbon::setTestNow(now()->addMinutes(10));
+        $this->assertSame(1, $this->tick());
+        $this->assertSame('Nandiyan pa po ba kayo?', last($this->texts($manychat)));
     }
 
     public function test_a_follow_up_that_cannot_be_written_is_skipped_quietly(): void

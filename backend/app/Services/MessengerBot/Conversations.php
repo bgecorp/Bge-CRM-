@@ -100,6 +100,8 @@ class Conversations
         $message = $this->store($conversation, 'staff', $text, null, $externalId);
         // The waiting message has been answered by a person, and a person has now seen the chat.
         $conversation->update(['last_staff_at' => now(), 'answer_due_at' => null, 'needs_human' => false, 'human_reason' => null, 'follow_up_due_at' => null]);
+        // The owner's rule: only the customer stops the follow-ups. The next one is counted from this reply.
+        $this->scheduleFollowUp($conversation->refresh());
 
         return $message;
     }
@@ -344,13 +346,11 @@ class Conversations
     {
         return $this->settings->get('messenger_follow_ups')
             && $conversation->channel === 'manychat' && $this->manychat->enabled()
+            // The owner's rule: only the customer stops them (follow_ups_stopped). A note for the team
+            // ("Needs a person") or a reply from a team member does not.
             && ! $conversation->bot_paused && ! $conversation->follow_ups_stopped
-            // A customer who asked for a person is waiting for the team, not for more of the bot.
-            && ! $conversation->needs_human
             && $conversation->last_customer_at !== null
-            && $conversation->form_submitted_at === null && $conversation->store_application_id === null
-            // A team member who wrote after the customer has taken this part of the chat.
-            && ! ($conversation->last_staff_at && $conversation->last_staff_at->gte($conversation->last_customer_at));
+            && $conversation->form_submitted_at === null && $conversation->store_application_id === null;
     }
 
     /** @return list<int> minutes to wait before each follow-up, in order */
@@ -917,7 +917,13 @@ class Conversations
     private function toolAskTeam(MessengerConversation $conversation, array $input): string
     {
         $reason = is_scalar($input['reason'] ?? null) ? mb_substr(trim((string) $input['reason']), 0, 500) : '';
-        $conversation->update(['needs_human' => true, 'human_reason' => $reason !== '' ? $reason : 'The bot asked for a team member.']);
+        $reason = $reason !== '' ? $reason : 'The bot asked for a team member.';
+        // Notes the team has not handled yet are kept: the new one goes in front, a repeat is not added twice.
+        $earlier = $conversation->needs_human ? trim((string) $conversation->human_reason) : '';
+        if ($earlier !== '') {
+            $reason = str_contains($earlier, $reason) ? $earlier : mb_substr($reason.' | '.$earlier, 0, 500);
+        }
+        $conversation->update(['needs_human' => true, 'human_reason' => $reason]);
 
         return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
     }
@@ -1014,7 +1020,7 @@ class Conversations
             ],
             [
                 'name' => 'ask_team',
-                'description' => 'Leave a note for the team in their own screen. The customer does not see it and the chat is not handed over: you keep answering every message. Use it when the customer asks to talk to a person, or when the team must do something you cannot (confirm an order, act on a complaint). Do not tell the customer about it unless they asked for a person.',
+                'description' => 'Leave a note for the team in their own screen. The customer does not see it and the chat is not handed over: you keep answering every message. Use it when the customer asks to talk to a person, when the team must do something you cannot (confirm an order, act on a complaint), and every time you tell the customer that the team will confirm something or that you do not have a detail about LongLife yet: then the note is the customer\'s question in one short sentence. Do not tell the customer about it unless they asked for a person.',
                 'inputSchema' => ['type' => 'object', 'required' => ['reason'], 'properties' => [
                     'reason' => $string('One sentence for the team: what the customer needs'),
                 ]],
