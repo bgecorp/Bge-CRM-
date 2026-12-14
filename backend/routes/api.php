@@ -23,6 +23,7 @@ use App\Http\Controllers\StoreApplicationController;
 use App\Http\Controllers\StoreController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WebOrderController;
+use App\Http\Middleware\CompressResponse;
 use App\Http\Middleware\EnsureSuperAdmin;
 use Illuminate\Support\Facades\Route;
 
@@ -45,8 +46,9 @@ Route::get('/bot-pictures/{file}', [BotPictureController::class, 'file'])->where
 // Public: the application form a customer opens from the bot's button in Messenger.
 // The long random code in the link is the check. The per-minute limits are roomy because many
 // phones on one mobile network share a single internet address. Each limit counts on its own.
-Route::get('/apply/places/{province}', [ApplyFormController::class, 'places'])->middleware('throttle:240,1,apply-places');
-Route::get('/apply/{token}', [ApplyFormController::class, 'show'])->middleware('throttle:120,1,apply-show');
+// What the form asks for is sent squeezed (gzip): a province's place list is about 25 KB plain, 5 KB squeezed.
+Route::get('/apply/places/{province}', [ApplyFormController::class, 'places'])->middleware(['throttle:240,1,apply-places', CompressResponse::class]);
+Route::get('/apply/{token}', [ApplyFormController::class, 'show'])->middleware(['throttle:120,1,apply-show', CompressResponse::class]);
 Route::post('/apply/{token}', [ApplyFormController::class, 'submit'])->middleware('throttle:30,1,apply-submit');
 
 Route::middleware('auth:sanctum')->group(function () {

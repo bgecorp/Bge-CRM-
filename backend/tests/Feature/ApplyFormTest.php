@@ -262,6 +262,22 @@ class ApplyFormTest extends TestCase
         unlink($file);
     }
 
+    public function test_the_forms_data_is_sent_squeezed_to_browsers_that_can_read_it(): void
+    {
+        $plain = $this->getJson('/api/apply/places/130000000')->assertOk();
+        $this->assertFalse($plain->headers->has('Content-Encoding'));
+
+        $squeezed = $this->withHeaders(['Accept-Encoding' => 'gzip, deflate, br'])->getJson('/api/apply/places/130000000')->assertOk()
+            ->assertHeader('Content-Encoding', 'gzip');
+        $this->assertStringContainsString('Accept-Encoding', $squeezed->headers->get('Vary'));
+        $this->assertSame($plain->getContent(), gzdecode($squeezed->getContent()));
+        // About five times smaller.
+        $this->assertLessThan(strlen($plain->getContent()) / 3, strlen($squeezed->getContent()));
+        // A tiny answer is left as it is (with the error details a developer's computer adds switched off).
+        config(['app.debug' => false]);
+        $this->assertFalse($this->withHeaders(['Accept-Encoding' => 'gzip'])->getJson('/api/apply/places/999999999')->assertNotFound()->headers->has('Content-Encoding'));
+    }
+
     public function test_a_filled_form_saves_the_details_and_the_bot_carries_on_in_messenger(): void
     {
         $claude = $this->fakeClaude(['Hello po! Pakisagutan po ang form.', 'Salamat po! Pakisend po ng picture ng tindahan.']);
