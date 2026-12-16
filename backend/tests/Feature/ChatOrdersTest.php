@@ -227,6 +227,66 @@ class ChatOrdersTest extends TestCase
         $this->assertCount(1, Storage::disk('local')->files('order-summaries'));
     }
 
+    public function test_the_customer_gets_the_summary_again_when_they_ask(): void
+    {
+        $sender = new class
+        {
+            public array $sent = [];
+
+            public function sendText(string $subscriberId, string $text): void
+            {
+                $this->sent[] = ['text', $text];
+            }
+
+            public function sendImages(string $subscriberId, array $urls): void
+            {
+                $this->sent[] = ['picture', ...$urls];
+            }
+        };
+        app()->instance('manychat.client', $sender);
+        app(ManyChatSettings::class)->setEnabled(true);
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => 'sub-1']);
+        $ask = function (array $input = []) use ($chat, $sender) {
+            $sender->sent = [];
+            $claude = $this->fakeClaude([[['type' => 'tool_use', 'id' => 'c1', 'name' => 'send_order_summary', 'input' => $input]], 'Nasa baba po.']);
+            app(Conversations::class)->customerMessage($chat->fresh(), 'Saan summary');
+            app(Conversations::class)->answer($chat->fresh());
+
+            return collect(end($claude->calls[1]['messages'])['content'])->firstWhere('type', 'tool_result');
+        };
+
+        // Nothing ordered yet: nothing is sent but the reply. Another customer's order is never shown.
+        $this->order($this->chat(), ['packs' => 12, 'payment_method' => 'cod']);
+        $strange = WebOrder::sole()->order_number;
+        $this->assertTrue($ask()['is_error']);
+        $this->assertTrue($ask(['order_number' => $strange])['is_error']);
+        $this->assertSame(['text'], array_column($sender->sent, 0));
+
+        // The picture goes out again, with the order as it is now.
+        $this->order($chat, ['packs' => 18, 'payment_method' => 'cod']);
+        $first = WebOrder::latest('id')->first();
+        $this->assertFalse($ask()['is_error']);
+        $this->assertSame(['text', 'picture'], array_column($sender->sent, 0));
+        $this->assertStringContainsString('Status: For confirmation', $chat->messages()->get()->last()->text);
+        $first->update(['status' => 'confirmed']);
+        $ask();
+        $this->assertStringContainsString('Status: Confirmed na', $chat->messages()->get()->last()->text);
+        $this->assertStringNotContainsString('UPDATED', $chat->messages()->get()->last()->text);
+
+        // With two orders: the latest, or the one they name. A cancelled one has no summary.
+        $this->order($chat, ['packs' => 30, 'payment_method' => 'cod', 'another_order' => true]);
+        $ask();
+        $this->assertStringContainsString('Quantity: 30 packs', $chat->messages()->get()->last()->text);
+        $ask(['order_number' => '#'.$first->order_number]);
+        $this->assertStringContainsString('Quantity: 18 packs', $chat->messages()->get()->last()->text);
+        WebOrder::latest('id')->first()->update(['status' => 'cancelled']);
+        $ask();
+        $this->assertStringContainsString('Quantity: 18 packs', $chat->messages()->get()->last()->text);
+        $first->update(['status' => 'cancelled']);
+        $this->assertTrue($ask()['is_error']);
+        $this->assertSame(['text'], array_column($sender->sent, 0));
+    }
+
     public function test_a_summary_that_could_not_be_sent_never_reaches_another_customer(): void
     {
         $sender = new class

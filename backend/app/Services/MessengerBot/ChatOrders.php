@@ -27,6 +27,12 @@ class ChatOrders
     /** The first line of the order summary the customer gets; the chat history given to the bot leaves those out. */
     public const SUMMARY_TITLE = '📋 ORDER SUMMARY';
 
+    /** How the customer reads where the order is, on the order summary. A cancelled order has no summary. */
+    public const SUMMARY_STATUSES = [
+        'new' => 'For confirmation ng LongLife team', 'confirmed' => 'Confirmed na ng LongLife team',
+        'shipped' => 'Naipadala na', 'delivered' => 'Na-deliver na',
+    ];
+
     /** More packs than this in one chat order is for a person to look at first. */
     public const MAX_PACKS = 1000;
 
@@ -164,6 +170,28 @@ class ChatOrders
         return $order;
     }
 
+    /** The order whose summary the customer asks to see again: the one they name, or else their latest one that is not cancelled. */
+    public function toShowAgain(MessengerConversation $conversation, ?string $number = null): WebOrder
+    {
+        $orders = WebOrder::where('messenger_conversation_id', $conversation->id)->latest('id');
+        $order = $number !== null ? $orders->where('order_number', $number)->first() : $orders->where('status', '!=', 'cancelled')->first();
+        if (! $order) {
+            throw new RuntimeException($number !== null
+                ? "There is no order {$number} from this chat. Look at \"Orders from this chat\" in the saved lines."
+                : 'There is no order from this chat to show a summary of. Tell the customer kindly and help them order.');
+        }
+        if ($order->status === 'cancelled') {
+            throw new RuntimeException("Order {$order->order_number} is cancelled, so it has no summary. Tell the customer kindly.");
+        }
+
+        return $order;
+    }
+
+    public static function summaryStatus(WebOrder $order): string
+    {
+        return self::SUMMARY_STATUSES[$order->status] ?? self::SUMMARY_STATUSES['new'];
+    }
+
     /**
      * The order on one neat page, sent to the customer right after the bot's reply. It is written
      * here from the saved order, never by the bot, so every number on it is the real one.
@@ -191,7 +219,7 @@ class ChatOrders
             $line,
             'TOTAL: ₱'.number_format((float) $order->total),
             'Payment: '.(self::PAYMENTS[$order->payment_method] ?? $order->payment_method).($order->payment_method === 'cod' ? ' (COD)' : ''),
-            'Status: For confirmation ng LongLife team',
+            'Status: '.self::summaryStatus($order),
             $line,
             'Paki-check po kung tama ang lahat. Kung may babaguhin, i-message lang po kami dito. Salamat po! ☕',
         ]);

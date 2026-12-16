@@ -50,7 +50,8 @@ class Conversations
     private array $picturesAsked = [];
 
     /**
-     * Set by the place_order tool while a reply is being written: the order summary that goes out right after it.
+     * Set by the place_order and send_order_summary tools while a reply is being written: the order
+     * summary that goes out right after it.
      *
      * @var array{text: string, order: WebOrder, changed: bool}|null
      */
@@ -951,6 +952,7 @@ class Conversations
                 'ask_team' => $this->toolAskTeam($conversation, $input),
                 'place_order' => $this->toolPlaceOrder($conversation, $input),
                 'cancel_order' => $this->toolCancelOrder($conversation),
+                'send_order_summary' => $this->toolSendOrderSummary($conversation, $input),
                 'send_form' => $this->toolSendForm($conversation),
                 'send_pictures' => $this->toolSendPictures($input),
                 'stop_follow_ups' => $this->toolStopFollowUps($conversation),
@@ -1037,6 +1039,19 @@ class Conversations
         return "Order {$order->order_number} is cancelled; the team had not confirmed it yet and sees that the customer cancelled. Tell the customer kindly that it is cancelled. Do not leave a note with ask_team for it.";
     }
 
+    /** The customer asks to see their order summary again. It shows the order as it is now. */
+    private function toolSendOrderSummary(MessengerConversation $conversation, array $input): string
+    {
+        $number = is_scalar($input['order_number'] ?? null) ? ltrim(trim((string) $input['order_number']), '#') : '';
+        $order = app(ChatOrders::class)->toShowAgain($conversation, $number !== '' ? $number : null);
+        // An order saved or changed in this same reply already has its summary on the way.
+        if ($this->orderSummary === null || ! $this->orderSummary['order']->is($order)) {
+            $this->orderSummary = ['text' => app(ChatOrders::class)->summary($order), 'order' => $order, 'changed' => false];
+        }
+
+        return "The summary of order {$order->order_number} is sent right under your reply. Do not repeat its details or write a summary yourself: in one short sentence, say it is below.";
+    }
+
     /** Flags the chat "Needs a person" with this note. Notes the team has not handled yet are kept. */
     private function noteForTeam(MessengerConversation $conversation, string $reason): void
     {
@@ -1121,6 +1136,12 @@ class Conversations
             'name' => 'cancel_order',
             'description' => 'Cancel the customer\'s latest order from this chat, while the team has not confirmed it yet. Call it only when the customer clearly says they do not want the order anymore. To change the number of packs, the address or the payment, use place_order instead.',
             'inputSchema' => ['type' => 'object', 'properties' => new \stdClass],
+        ], [
+            'name' => 'send_order_summary',
+            'description' => 'Send the customer the order summary of an order they already have in this chat, once more. Call it when they ask for their summary or a copy of their order, want to see or check their order, or say they did not get the summary. Not needed right after place_order: the summary then goes out by itself.',
+            'inputSchema' => ['type' => 'object', 'properties' => [
+                'order_number' => $string('Only when the customer means an order other than their latest one'),
+            ]],
         ]] : [], $followUps ? [[
             'name' => 'stop_follow_ups',
             'description' => 'Stop the follow-up messages for this customer. Call it when the customer says they are not interested, asks you to stop messaging them, or is annoyed by your messages. You still answer whenever they write.',

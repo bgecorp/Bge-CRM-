@@ -175,7 +175,7 @@ class OrderSummaryPicture
         $this->bar($left, $y + 25, $right, $y + 27, $line);
         $y += 74;
         $this->text($left, $y, 'Status', 33, $regular, $soft);
-        $this->rightText($right, $y, 'For confirmation ng LongLife team', 36, $bold, $ink);
+        $this->rightText($right, $y, ChatOrders::summaryStatus($order), 36, $bold, $ink);
         $end = $y + 50;
 
         $y = $end + 88;
