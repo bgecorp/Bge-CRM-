@@ -9,6 +9,9 @@ const whole = (value, max) => {
   return Number.isInteger(n) && n >= 1 && n <= max ? n : null;
 };
 
+// The same keys and names as ChatOrders::PAYMENTS on the server.
+const WAYS = [['cod', 'COD (cash on delivery)'], ['gcash', 'GCash'], ['qrph', 'QR Ph'], ['card', 'Credit card'], ['shopeepay', 'ShopeePay'], ['spaylater', 'SPayLater']];
+
 /** The owner's switch that lets the bot take orders in the chat, with the price and minimum it uses. */
 export default function ChatOrdersPanel() {
   const { data, reload } = useApi(() => api.get('/settings'), []);
@@ -22,6 +25,7 @@ export default function ChatOrdersPanel() {
     on: !!data.messenger_orders,
     price: String(data.messenger_order_pack_price),
     min: String(data.messenger_order_min_packs),
+    ways: data.messenger_order_payments,
   };
   const change = (patch) => {
     setSaved(false);
@@ -37,9 +41,13 @@ export default function ChatOrdersPanel() {
       setError('The price must be a whole number from 1 to 10,000, and the minimum from 1 to 1,000 packs.');
       return;
     }
+    if (!values.ways.length) {
+      setError('Tick at least one way to pay.');
+      return;
+    }
     setBusy(true);
     try {
-      await api.put('/settings', { messenger_orders: values.on, messenger_order_pack_price: price, messenger_order_min_packs: min });
+      await api.put('/settings', { messenger_orders: values.on, messenger_order_pack_price: price, messenger_order_min_packs: min, messenger_order_payments: values.ways });
       setForm(null);
       setSaved(true);
       reload();
@@ -57,7 +65,7 @@ export default function ChatOrdersPanel() {
           <span><input type="checkbox" checked={values.on} onChange={(e) => change({ on: e.target.checked })} /> Let the bot take orders</span>
           <span className="field-hint">
             The bot asks how many packs, checks the delivery address and how the customer will pay, then puts the order on the Web Orders page as New.
-            Your team still confirms and ships it. While this is off, the bot only leaves a note for your team, except in a test chat, where you can try it.
+            The customer gets an order summary right away. Your team still confirms and ships it. While this is off, the bot only leaves a note for your team, except in a test chat, where you can try it.
           </span>
         </label>
 
@@ -69,8 +77,19 @@ export default function ChatOrdersPanel() {
           <span>packs{price && min ? ` (${money(price * min)})` : ''}</span>
         </div>
 
+        <div className="follow-ups-step">
+          <span>Ways to pay</span>
+          {WAYS.map(([key, name]) => (
+            <label key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginRight: 8 }}>
+              <input type="checkbox" style={{ width: 'auto' }} checked={values.ways.includes(key)}
+                onChange={(e) => change({ ways: WAYS.map(([k]) => k).filter((k) => (k === key ? e.target.checked : values.ways.includes(k))) })} />
+              {name}
+            </label>
+          ))}
+        </div>
+
         <p className="muted small">
-          Every order in the chat uses this price and minimum. If you change them, change them in the bot’s instructions above too, so the bot says the same when a customer only asks.
+          Every order in the chat uses this price, minimum and ways to pay. If you change them, change them in the bot’s instructions above too, so the bot says the same when a customer only asks.
           See the orders in <Link to="/web-orders">Web Orders</Link>.
         </p>
 

@@ -55,6 +55,8 @@ class CrmSettings
         'messenger_orders' => false,
         'messenger_order_pack_price' => 68,
         'messenger_order_min_packs' => 12,
+        // The ways to pay the bot may offer and save (keys of ChatOrders::PAYMENTS).
+        'messenger_order_payments' => ['cod'],
     ];
 
     public const RULES = [
@@ -80,6 +82,7 @@ class CrmSettings
         'messenger_orders' => ['boolean'],
         'messenger_order_pack_price' => ['integer', 'min:1', 'max:10000'],
         'messenger_order_min_packs' => ['integer', 'min:1', 'max:1000'],
+        'messenger_order_payments' => ['array', 'min:1', 'in:cod,gcash,qrph,card,shopeepay,spaylater'],
     ];
 
     private ?array $cache = null;

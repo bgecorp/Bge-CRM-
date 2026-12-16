@@ -47,6 +47,9 @@ class Conversations
      */
     private array $picturesAsked = [];
 
+    /** Set by the place_order tool while a reply is being written: the order summary that goes out right after it. */
+    private ?string $orderSummary = null;
+
     /** Set by the stop_follow_ups tool while a reply is being written. */
     private bool $followUpsStopped = false;
 
@@ -186,6 +189,7 @@ class Conversations
         $offerForm = $this->formDue($conversation);
         $this->formAsked = false;
         $this->picturesAsked = [];
+        $this->orderSummary = null;
         $this->followUpsStopped = false;
         try {
             $reply = self::withoutCompanyName($this->reply($conversation, $offerForm));
@@ -214,7 +218,7 @@ class Conversations
             'bot_error' => $error,
         ], $error ? ['needs_human' => true, 'human_reason' => 'The bot could not reply, so it sent the standard holding message.'] : []));
 
-        $this->deliver($conversation, $reply, $formUrl, $pictures);
+        $this->deliver($conversation, $reply, $formUrl, $pictures, false, $this->orderSummary);
         // The customer may now go quiet: the first follow-up of this round gets its time.
         if (! $error && ! $newer) {
             $this->scheduleFollowUp($conversation->refresh());
@@ -241,6 +245,9 @@ class Conversations
         $message = $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null && ! $choice, $choice);
         if ($followUp) {
             $message->update(['follow_up' => true]);
+        }
+        if ($this->orderSummary !== null) {
+            $this->store($conversation, 'bot', $this->orderSummary);
         }
         // The pictures the bot picked follow its reply, each as a message of its own.
         $pictures = $withPictures ? array_values($this->picturesAsked) : [];
@@ -293,6 +300,7 @@ class Conversations
         $number = $conversation->follow_ups_sent + 1;
         $this->formAsked = false;
         $this->picturesAsked = [];
+        $this->orderSummary = null;
         $this->followUpsStopped = false;
         $reply = null;
         try {
@@ -317,7 +325,7 @@ class Conversations
 
         [$formUrl, $pictures] = $this->record($conversation, $reply, $this->formAsked, true, true);
         $conversation->update(['last_bot_at' => now(), 'answering_at' => null, 'follow_ups_sent' => $number, 'follow_up_due_at' => null]);
-        if ($this->deliver($conversation, $reply, $formUrl, $pictures, true)) {
+        if ($this->deliver($conversation, $reply, $formUrl, $pictures, true, $this->orderSummary)) {
             $this->scheduleFollowUp($conversation->refresh());
         }
 
@@ -705,7 +713,7 @@ class Conversations
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */
     /** @param  list<BotPicture>  $pictures  the owner's pictures that follow the reply */
-    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false): bool
+    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false, ?string $orderSummary = null): bool
     {
         if ($conversation->channel === 'test') {
             return true;
@@ -718,6 +726,9 @@ class Conversations
         try {
             $client = $this->manyChatClient();
             $client->sendText((string) $conversation->external_id, $text);
+            if ($orderSummary !== null) {
+                $client->sendText((string) $conversation->external_id, $orderSummary);
+            }
             if ($pictures) {
                 try {
                     $client->sendImages((string) $conversation->external_id, array_map(fn (BotPicture $p) => $p->url(), $pictures));
@@ -824,7 +835,7 @@ class Conversations
         // as a note after the tool's result instead.
         // The owner's pictures are read once: the list in the instructions and the tool must agree.
         $library = BotPicture::orderBy('id')->get();
-        $tools = self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'), app(ChatOrders::class)->openFor($conversation));
+        $tools = self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'), app(ChatOrders::class)->openFor($conversation), array_keys(app(ChatOrders::class)->payments()));
         $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
         $state = BotPrompt::state($conversation, $formAttached || $this->formAsked);
 
@@ -882,6 +893,9 @@ class Conversations
         foreach ($rows as $row) {
             if ($row->sender !== 'customer' && $row->image_label !== null) {
                 continue; // One of the owner's pictures the bot sent. The saved lines list those ("Pictures already sent").
+            }
+            if ($row->sender === 'bot' && str_starts_with((string) $row->text, ChatOrders::SUMMARY_TITLE)) {
+                continue; // The system wrote it, not the bot. The saved lines list the order ("Orders from this chat").
             }
             $role = $row->sender === 'customer' ? 'user' : 'assistant';
             if ($out === [] && $role === 'assistant') {
@@ -987,12 +1001,13 @@ class Conversations
     private function toolPlaceOrder(MessengerConversation $conversation, array $input): string
     {
         [$order, $changed] = app(ChatOrders::class)->place($conversation, $input);
+        $this->orderSummary = app(ChatOrders::class)->summary($order, $changed);
         $packs = $order->items[0]['quantity'];
         $payment = ChatOrders::PAYMENTS[$order->payment_method];
 
         return ($changed ? 'The order the team had not confirmed yet is changed.' : 'The order is saved for the team.')
             ." Order number {$order->order_number}: {$packs} packs, ₱".number_format((float) $order->total).", {$payment}, to {$order->address}."
-            .' Tell the customer in a short message that you have their order: the packs, the total and the order number, and that the LongLife team will confirm it here in the chat.'
+            .' The system sends the customer a complete order summary (order number, name, address, packs, total, payment) right under your reply, so do not repeat those details or write a summary yourself. In one or two short sentences, thank them, say their order summary is below so they can check it, and that the LongLife team will confirm it here in the chat.'
             .($order->payment_method === 'cod' ? ' They pay when it arrives.' : ' The team will send how to pay here in the chat; never ask for card numbers, PINs or codes.')
             .' Do not promise a delivery date. The team already sees the order, so it needs no note; if the customer asks something about it that you cannot answer (for example when it arrives), that question does go to the team with ask_team.';
     }
@@ -1000,6 +1015,7 @@ class Conversations
     private function toolCancelOrder(MessengerConversation $conversation): string
     {
         $order = app(ChatOrders::class)->cancel($conversation);
+        $this->orderSummary = null;
 
         return "Order {$order->order_number} is cancelled; the team had not confirmed it yet and sees that the customer cancelled. Tell the customer kindly that it is cancelled. Do not leave a note with ask_team for it.";
     }
@@ -1066,17 +1082,18 @@ class Conversations
      * @param  bool  $pictures  whether the owner has added pictures the bot can send
      * @param  bool  $followUps  whether the owner has follow-up messages switched on
      * @param  bool  $orders  whether the bot takes orders in this chat
+     * @param  array<int, string>  $payments  the ways to pay it may take
      */
-    public static function tools(bool $pictures = false, bool $followUps = false, bool $orders = false): array
+    public static function tools(bool $pictures = false, bool $followUps = false, bool $orders = false, array $payments = ['cod']): array
     {
         $string = fn (string $description) => ['type' => 'string', 'description' => $description];
 
         return array_merge($orders ? [[
             'name' => 'place_order',
-            'description' => 'Save the customer\'s order of LongLife Corn Coffee packs for the team. Call it only when the customer has told you, in this chat, how many packs they want, that the delivery address is right, and how they want to pay. The system works out the price. Call it again if they change the number, the address or the payment before the team confirms.',
+            'description' => 'Save the customer\'s order of LongLife Corn Coffee packs for the team. Call it only when the customer has told you, in this chat, how many packs they want, and that the delivery address is right, and how they want to pay if there is more than one way. The system works out the price. Call it again if they change the number, the address or the payment before the team confirms.',
             'inputSchema' => ['type' => 'object', 'required' => ['packs', 'payment_method'], 'properties' => [
                 'packs' => ['type' => 'integer', 'description' => 'How many packs'],
-                'payment_method' => ['type' => 'string', 'enum' => array_keys(ChatOrders::PAYMENTS), 'description' => 'How the customer said they want to pay (cod = cash on delivery)'],
+                'payment_method' => ['type' => 'string', 'enum' => $payments, 'description' => 'How the customer pays (cod = cash on delivery)'],
                 'address' => $string('Complete delivery address, only when it is not the saved one'),
                 'customer_name' => $string('Full name of the person receiving, only when it is not the saved one'),
                 'phone' => $string('Contact number for the delivery, only when it is not the saved one'),

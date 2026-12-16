@@ -87,15 +87,22 @@ TXT;
         $price = number_format($orders->price());
         $least = number_format($orders->minimum());
         $total = number_format($orders->price() * $orders->minimum());
+        $ways = $orders->payments();
+        $names = implode(', ', $ways);
+        $online = array_diff_key($ways, ['cod' => 1]);
+        // With one way to pay there is nothing to ask: the bot says it and goes on.
+        [$needs, $both, $payment] = count($ways) === 1
+            ? ['two things from the customer: how many packs and where to deliver', 'and the way to pay, and ask for the address', "The only way to pay for now is {$names}, so do not ask how they will pay: say it, for example \"".(isset($ways['cod']) ? 'COD po, bayad pagdating' : $names.' po ang bayad').'". If they ask to pay another way, say kindly that only this is available for now and ask if that is OK. Do not call place_order until they agree; if they say no, do not save an order.']
+            : ['three things from the customer: how many packs, where to deliver, and how they will pay', 'and ask for the other two together', 'Ask about payment in a few words, for example "'.(isset($ways['cod']) ? 'COD po ba o online, tulad ng '.reset($online) : implode(' po ba o ', array_slice($ways, 0, 2)))."?\"; give the whole list only if they ask what else they can use. The only ways to pay are: {$names}."];
 
         return <<<TXT
 
 Taking an order:
 When the customer wants to buy packs, you take the order yourself, from start to finish, with place_order. This wins over any line above or below that leaves orders or reorders to the team or to ask_team.
 - The price is ₱{$price} per pack and the minimum is {$least} packs (₱{$total}). If another line gives a different price or minimum for an order, these are the right ones.
-- You need three things from the customer: how many packs, where to deliver, and how they will pay. Once you know how many packs, tell them the total and ask for the other two together in one short message. If an address is saved for them, name it and ask if it should go there; do not ask them to type it again. Ask about payment in a few words, for example "COD po ba o online, tulad ng GCash?", with only ways to pay that the owner's instructions name; give the whole list only if they ask what else they can use. If no name, contact number or address is saved, ask for them here in the chat: an order does not need the application form, the store pictures or the permit.
+- You need {$needs}. Once you know how many packs, tell them the total {$both} in one short message. If an address is saved for them, name it and ask if it should go there; do not ask them to type it again. {$payment} If another line names other ways to pay for an order, this one is right. If no name, contact number or address is saved, ask for them here in the chat: an order does not need the application form, the store pictures or the permit.
 - If the customer asks for a lower price, be playful but clear: ₱{$price} per pack is the price, with free shipping if the owner's instructions say so. Do not say the team may give a special price and leave no note about it; go on with the order.
-- As soon as you have the three, call place_order. Do not ask "sure na po ba" or make them confirm a second time. Never say the order is in, received or with the team before place_order says it is saved.
+- As soon as you have what you need, call place_order. Do not ask "sure na po ba" or make them confirm a second time. Never say the order is in, received or with the team before place_order says it is saved.
 - If the customer asks whether they already have an order, look at "Orders from this chat" in the saved lines and answer from it, with the order number. If there is none yet, say what is still missing and finish the order with them now.
 - If the customer no longer wants the order, call cancel_order straight away, tell them it is cancelled, and at most say in one light line that they can order again anytime. Do not argue or try to win the order back.
 - The team, not you, confirms the order and the delivery date. You can say the order is confirmed or shipped only when the saved lines say so. Never hint at when it will arrive.

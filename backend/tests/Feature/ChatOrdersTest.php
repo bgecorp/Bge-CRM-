@@ -9,6 +9,7 @@ use App\Models\StoreApplication;
 use App\Models\WebOrder;
 use App\Services\CrmSettings;
 use App\Services\MessengerBot\BotPrompt;
+use App\Services\MessengerBot\ChatOrders;
 use App\Services\MessengerBot\Conversations;
 use App\Services\MessengerBot\ManyChatSettings;
 use App\Services\TrialCheckIns;
@@ -101,6 +102,7 @@ class ChatOrdersTest extends TestCase
     {
         $chat = $this->chat();
         $this->order($chat, ['packs' => 12, 'payment_method' => 'cod', 'address' => 'Purok 2, Oroquieta City', 'note' => 'Call first']);
+        app(CrmSettings::class)->update(['messenger_order_payments' => ['cod', 'gcash']]);
         $this->order($chat, ['packs' => 20, 'payment_method' => 'gcash'], '20 na lang po, GCash');
 
         $order = WebOrder::sole();
@@ -120,6 +122,95 @@ class ChatOrdersTest extends TestCase
         WebOrder::query()->update(['status' => 'delivered']);
         $this->order($chat, ['packs' => 15, 'payment_method' => 'cod']);
         $this->assertSame(3, WebOrder::count());
+    }
+
+    public function test_the_bot_takes_only_the_ways_to_pay_ticked_in_settings(): void
+    {
+        $chat = $this->chat();
+        $prompt = fn () => BotPrompt::live(config('messenger_bot.draft'), $chat->fresh());
+        $enum = fn () => array_column(Conversations::tools(false, false, true, array_keys(app(ChatOrders::class)->payments())), null, 'name')['place_order']['inputSchema']['properties']['payment_method']['enum'];
+
+        // Cash on delivery only, from the start: the bot does not ask, and another way is not saved.
+        $this->assertSame(['cod'], $enum());
+        $this->assertStringContainsString('The only way to pay for now is Cash on delivery', $prompt());
+        $this->assertStringNotContainsString('tulad ng GCash', $prompt());
+        $this->assertStringContainsString('Do not call place_order until they agree', $prompt());
+        $this->assertStringContainsString('only way to pay for now is Cash on delivery', $this->order($chat, ['packs' => 12, 'payment_method' => 'gcash'])['content']);
+        $this->assertSame(0, WebOrder::count());
+
+        app(CrmSettings::class)->update(['messenger_order_payments' => ['cod', 'gcash']]);
+        $this->assertSame(['cod', 'gcash'], $enum());
+        $this->assertStringContainsString('COD po ba o online, tulad ng GCash?', $prompt());
+        $this->order($chat, ['packs' => 12, 'payment_method' => 'gcash']);
+        $this->assertSame('gcash', WebOrder::sole()->payment_method);
+    }
+
+    public function test_the_customer_gets_an_order_summary_written_by_the_system(): void
+    {
+        $sender = new class
+        {
+            public array $sent = [];
+
+            public function sendText(string $subscriberId, string $text): void
+            {
+                $this->sent[] = $text;
+            }
+        };
+        app()->instance('manychat.client', $sender);
+        app(ManyChatSettings::class)->setEnabled(true);
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => 'sub-1']);
+
+        $this->order($chat, ['packs' => 18, 'payment_method' => 'cod']);
+        $order = WebOrder::sole();
+        $this->assertSame('Salamat po!', $sender->sent[0]);
+        foreach (['📋 ORDER SUMMARY', "Order No.: {$order->order_number}", 'Name: King Mark Baco', 'Contact No.: 09170000000', 'Deliver to: 12B, Mabuhay St', 'Quantity: 18 packs', 'Price: ₱68 per pack', 'TOTAL: ₱1,224', 'Payment: Cash on delivery (COD)'] as $line) {
+            $this->assertStringContainsString($line, $sender->sent[1]);
+        }
+        $this->assertStringNotContainsString('BGE', $sender->sent[1]);
+        $this->assertSame($sender->sent[1], $chat->messages()->get()->last()->text);
+
+        // A change sends the new one, the bot does not read the old one as its own words, and other replies carry none.
+        $this->order($chat, ['packs' => 20, 'payment_method' => 'cod'], '20 na lang po');
+        $this->assertStringContainsString('ORDER SUMMARY (UPDATED)', $sender->sent[3]);
+        $this->assertStringContainsString('TOTAL: ₱1,360', $sender->sent[3]);
+        $claude = $this->fakeClaude(['Sige po.']);
+        app(Conversations::class)->customerMessage($chat->fresh(), 'Salamat');
+        app(Conversations::class)->answer($chat->fresh());
+        $this->assertStringNotContainsString('ORDER SUMMARY', json_encode($claude->calls[0]['messages'], JSON_UNESCAPED_UNICODE));
+        $this->assertCount(5, $sender->sent);
+
+        // An order that was not saved sends no summary.
+        $this->order($chat, ['packs' => 2, 'payment_method' => 'cod'], '2 packs na lang');
+        $this->assertCount(6, $sender->sent);
+    }
+
+    public function test_a_summary_that_could_not_be_sent_never_reaches_another_customer(): void
+    {
+        $sender = new class
+        {
+            public array $sent = [];
+
+            public bool $refuse = true;
+
+            public function sendText(string $subscriberId, string $text): void
+            {
+                if ($this->refuse) {
+                    throw new \RuntimeException('ManyChat is down.');
+                }
+                $this->sent[] = [$subscriberId, $text];
+            }
+        };
+        app()->instance('manychat.client', $sender);
+        app(ManyChatSettings::class)->setEnabled(true);
+        $service = app(Conversations::class);
+        app()->instance(Conversations::class, $service); // one service for both customers, as in the every-minute job
+        $this->order($this->chat(['channel' => 'manychat', 'external_id' => 'sub-1']), ['packs' => 12, 'payment_method' => 'cod']);
+        $this->assertSame(1, WebOrder::count());
+
+        $sender->refuse = false;
+        $other = $this->chat(['channel' => 'manychat', 'external_id' => 'sub-2']);
+        (new \ReflectionMethod($service, 'deliver'))->invoke($service, $other, 'Good news po!');
+        $this->assertSame([['sub-2', 'Good news po!']], $sender->sent);
     }
 
     public function test_the_customer_cancels_before_the_team_confirms_but_not_after(): void

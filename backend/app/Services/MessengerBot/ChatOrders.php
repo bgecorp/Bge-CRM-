@@ -18,11 +18,14 @@ class ChatOrders
 {
     public const PRODUCT = 'LongLife Corn Coffee';
 
-    /** How a customer can ask to pay. The owner's instructions decide which ones the bot offers. */
+    /** Every way to pay the system knows. The owner ticks the ones the bot may take in Settings. */
     public const PAYMENTS = [
         'cod' => 'Cash on delivery', 'gcash' => 'GCash', 'qrph' => 'QR Ph', 'card' => 'Credit card',
         'shopeepay' => 'ShopeePay', 'spaylater' => 'SPayLater', 'other' => 'Other',
     ];
+
+    /** The first line of the order summary the customer gets; the chat history given to the bot leaves those out. */
+    public const SUMMARY_TITLE = '📋 ORDER SUMMARY';
 
     /** More packs than this in one chat order is for a person to look at first. */
     public const MAX_PACKS = 1000;
@@ -42,6 +45,12 @@ class ChatOrders
     public function minimum(): int
     {
         return (int) $this->settings->get('messenger_order_min_packs');
+    }
+
+    /** @return array<string, string> the ways to pay the bot may take now, with their names */
+    public function payments(): array
+    {
+        return array_intersect_key(self::PAYMENTS, array_flip((array) $this->settings->get('messenger_order_payments'))) ?: ['cod' => self::PAYMENTS['cod']];
     }
 
     /**
@@ -76,6 +85,9 @@ class ChatOrders
         $payment = $input['payment_method'] ?? null;
         if (! is_string($payment) || ! isset(self::PAYMENTS[$payment])) {
             throw new RuntimeException('Ask the customer how they want to pay first.');
+        }
+        if (! isset($this->payments()[$payment])) {
+            throw new RuntimeException('Nothing was saved: the only way to pay for now is '.implode(', ', $this->payments()).'. Tell the customer kindly and ask if that is OK.');
         }
 
         // A change keeps what the earlier order had (a typed address, a note) unless the customer gives something new.
@@ -150,6 +162,39 @@ class ChatOrders
         $order->update(['status' => 'cancelled', 'admin_notes' => 'Cancelled by the customer in the chat.']);
 
         return $order;
+    }
+
+    /**
+     * The order on one neat page, sent to the customer right after the bot's reply. It is written
+     * here from the saved order, never by the bot, so every number on it is the real one.
+     */
+    public function summary(WebOrder $order, bool $changed = false): string
+    {
+        $item = $order->items[0];
+        $line = '━━━━━━━━━━━━━━';
+
+        return implode("\n", [
+            self::SUMMARY_TITLE.($changed ? ' (UPDATED)' : ''),
+            self::PRODUCT,
+            $line,
+            "Order No.: {$order->order_number}",
+            'Date: '.$order->created_at->timezone('Asia/Manila')->format('F j, Y'),
+            '',
+            "Name: {$order->customer_name}",
+            "Contact No.: {$order->phone}",
+            "Deliver to: {$order->address}",
+            '',
+            "Item: {$item['name']}",
+            "Quantity: {$item['quantity']} packs",
+            'Price: ₱'.number_format((float) $item['price']).' per pack',
+            'Shipping: FREE',
+            $line,
+            'TOTAL: ₱'.number_format((float) $order->total),
+            'Payment: '.(self::PAYMENTS[$order->payment_method] ?? $order->payment_method).($order->payment_method === 'cod' ? ' (COD)' : ''),
+            'Status: For confirmation ng LongLife team',
+            $line,
+            'Paki-check po kung tama ang lahat. Kung may babaguhin, i-message lang po kami dito. Salamat po! ☕',
+        ]);
     }
 
     /** The customer's latest orders from this chat, newest first, as the bot reads them. */
