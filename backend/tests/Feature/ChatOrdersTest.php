@@ -12,6 +12,7 @@ use App\Services\MessengerBot\BotPrompt;
 use App\Services\MessengerBot\ChatOrders;
 use App\Services\MessengerBot\Conversations;
 use App\Services\MessengerBot\ManyChatSettings;
+use App\Services\MessengerBot\OrderSummaryPicture;
 use App\Services\TrialCheckIns;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -182,6 +183,48 @@ class ChatOrdersTest extends TestCase
         // An order that was not saved sends no summary.
         $this->order($chat, ['packs' => 2, 'payment_method' => 'cod'], '2 packs na lang');
         $this->assertCount(6, $sender->sent);
+    }
+
+    public function test_the_order_summary_goes_out_as_a_picture_that_expires(): void
+    {
+        Storage::fake('local');
+        $sender = new class
+        {
+            public array $sent = [];
+
+            public function sendText(string $subscriberId, string $text): void
+            {
+                $this->sent[] = ['text', $text];
+            }
+
+            public function sendImages(string $subscriberId, array $urls): void
+            {
+                $this->sent[] = ['picture', ...$urls];
+            }
+        };
+        app()->instance('manychat.client', $sender);
+        app(ManyChatSettings::class)->setEnabled(true);
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => 'sub-1']);
+        $this->order($chat, ['packs' => 18, 'payment_method' => 'cod']);
+
+        // The reply, then the picture; the team reads the same summary as text in the chat.
+        $this->assertSame(['text', 'picture'], array_column($sender->sent, 0));
+        $this->assertStringContainsString('TOTAL: ₱1,224', $chat->messages()->get()->last()->text);
+        $this->assertMatchesRegularExpression('#^https://bgecorpsales\.com/api/order-summaries/[A-Za-z0-9]{40}\.jpg$#', $sender->sent[1][1]);
+        $path = '/api/order-summaries/'.basename($sender->sent[1][1]);
+        $picture = $this->get($path)->assertOk()->assertHeader('Content-Type', 'image/jpeg')->getContent();
+        $this->assertSame([1080, 'image/jpeg'], [getimagesizefromstring($picture)[0], getimagesizefromstring($picture)['mime']]);
+        $this->get('/api/order-summaries/'.str_repeat('a', 40).'.jpg')->assertNotFound();
+
+        // A long address makes it taller, and after a day the address stops working and the file is cleared.
+        $this->travel(25)->hours();
+        $this->get($path)->assertNotFound();
+        $order = WebOrder::sole();
+        $order->update(['address' => str_repeat('Purok 5 Barangay San Isidro Labrador ', 8).'🏠', 'customer_name' => str_repeat('Napakahabangpangalan', 5)]);
+        $taller = app(OrderSummaryPicture::class)->jpeg($order, true);
+        $this->assertGreaterThan(getimagesizefromstring($picture)[1], getimagesizefromstring($taller)[1]);
+        app(OrderSummaryPicture::class)->url($order);
+        $this->assertCount(1, Storage::disk('local')->files('order-summaries'));
     }
 
     public function test_a_summary_that_could_not_be_sent_never_reaches_another_customer(): void

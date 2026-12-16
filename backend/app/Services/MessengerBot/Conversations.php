@@ -7,6 +7,7 @@ use App\Models\MessengerConversation;
 use App\Models\MessengerMessage;
 use App\Models\Store;
 use App\Models\StoreApplication;
+use App\Models\WebOrder;
 use App\Services\Assistant\ClaudeClient;
 use App\Services\CrmSettings;
 use Illuminate\Support\Carbon;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * The live Messenger conversations. The rule that shapes everything here: a customer is
@@ -47,8 +49,12 @@ class Conversations
      */
     private array $picturesAsked = [];
 
-    /** Set by the place_order tool while a reply is being written: the order summary that goes out right after it. */
-    private ?string $orderSummary = null;
+    /**
+     * Set by the place_order tool while a reply is being written: the order summary that goes out right after it.
+     *
+     * @var array{text: string, order: WebOrder, changed: bool}|null
+     */
+    private ?array $orderSummary = null;
 
     /** Set by the stop_follow_ups tool while a reply is being written. */
     private bool $followUpsStopped = false;
@@ -247,7 +253,7 @@ class Conversations
             $message->update(['follow_up' => true]);
         }
         if ($this->orderSummary !== null) {
-            $this->store($conversation, 'bot', $this->orderSummary);
+            $this->store($conversation, 'bot', $this->orderSummary['text']);
         }
         // The pictures the bot picked follow its reply, each as a message of its own.
         $pictures = $withPictures ? array_values($this->picturesAsked) : [];
@@ -713,7 +719,7 @@ class Conversations
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */
     /** @param  list<BotPicture>  $pictures  the owner's pictures that follow the reply */
-    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false, ?string $orderSummary = null): bool
+    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false, ?array $orderSummary = null): bool
     {
         if ($conversation->channel === 'test') {
             return true;
@@ -727,7 +733,7 @@ class Conversations
             $client = $this->manyChatClient();
             $client->sendText((string) $conversation->external_id, $text);
             if ($orderSummary !== null) {
-                $client->sendText((string) $conversation->external_id, $orderSummary);
+                $this->sendOrderSummary($client, $conversation, $orderSummary);
             }
             if ($pictures) {
                 try {
@@ -773,6 +779,17 @@ class Conversations
         }
 
         return true;
+    }
+
+    /** The customer gets the designed picture; if it cannot be made or sent, the same summary goes out as text. */
+    private function sendOrderSummary(object $client, MessengerConversation $conversation, array $summary): void
+    {
+        try {
+            $client->sendImages((string) $conversation->external_id, [app(OrderSummaryPicture::class)->url($summary['order'], $summary['changed'])]);
+        } catch (Throwable $e) {
+            Log::warning('The order summary went out as text, its picture could not be made or sent', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+            $client->sendText((string) $conversation->external_id, $summary['text']);
+        }
     }
 
     private function manyChatClient(): object
@@ -1001,7 +1018,7 @@ class Conversations
     private function toolPlaceOrder(MessengerConversation $conversation, array $input): string
     {
         [$order, $changed] = app(ChatOrders::class)->place($conversation, $input);
-        $this->orderSummary = app(ChatOrders::class)->summary($order, $changed);
+        $this->orderSummary = ['text' => app(ChatOrders::class)->summary($order, $changed), 'order' => $order, 'changed' => $changed];
         $packs = $order->items[0]['quantity'];
         $payment = ChatOrders::PAYMENTS[$order->payment_method];
 

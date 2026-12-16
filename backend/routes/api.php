@@ -12,6 +12,7 @@ use App\Http\Controllers\ManyChatIncomingController;
 use App\Http\Controllers\ManyChatTypingController;
 use App\Http\Controllers\MessengerBotController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\OrderSummaryPictureController;
 use App\Http\Controllers\PerformanceController;
 use App\Http\Controllers\PredictionController;
 use App\Http\Controllers\ProductController;
@@ -42,6 +43,9 @@ Route::match(['get', 'post'], '/manychat/typing', ManyChatTypingController::clas
 
 // Public: a picture the bot sends. Messenger fetches it from here; the long random code in the address is the check.
 Route::get('/bot-pictures/{file}', [BotPictureController::class, 'file'])->where('file', '[A-Za-z0-9]{40}\.(jpg|png)')->middleware('throttle:600,1');
+
+// Public: the order summary picture of one order, for a day. Same check: the long random code in the address.
+Route::get('/order-summaries/{file}', OrderSummaryPictureController::class)->where('file', '[A-Za-z0-9]{40}\.jpg')->middleware('throttle:300,1,order-summaries');
 
 // Public: the application form a customer opens from the bot's button in Messenger.
 // The long random code in the link is the check. The per-minute limits are roomy because many

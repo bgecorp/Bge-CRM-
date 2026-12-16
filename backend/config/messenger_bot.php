@@ -72,6 +72,11 @@ return [
         'max_image_chars' => 5_000_000,
     ],
 
+    // The order summary picture a customer gets after ordering. Messenger fetches it from here.
+    'order_summaries' => [
+        'base_url' => rtrim(env('MESSENGER_ORDER_SUMMARIES_URL', 'https://bgecorpsales.com/api/order-summaries'), '/'),
+    ],
+
     // The application form the bot sends as a button (page: /apply/<the customer's own code>).
     'form' => [
         'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),
