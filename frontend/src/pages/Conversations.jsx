@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ImagePlus } from 'lucide-react';
 import { API_BASE, api, qs } from '../api.js';
 import { getToken } from '../auth.js';
-import { CATEGORY_LABELS } from '../format.js';
+import { CATEGORY_LABELS, money } from '../format.js';
 import { Badge, ConfirmDelete, Empty, Loading, Modal, PageHeader, Panel, useApi } from '../components.jsx';
 import { prepare } from './PhotoCheckPanel.jsx';
+import { WEB_ORDER_STATUS } from './WebOrders.jsx';
 
 const FILTERS = [['', 'All', 'all'], ['needs_human', 'Needs a person', 'needs_human'], ['paused', 'Bot paused', 'paused']];
 const SENDER = { customer: 'Customer', bot: 'Bot', staff: 'Staff' };
@@ -24,7 +25,9 @@ export default function Conversations() {
   const [filter, setFilter] = useState('');
   const params = qs({ filter });
   const { data, error, loading, reload } = useApi(() => api.get('/conversations' + params), [params]);
-  const [openId, setOpenId] = useState(null);
+  // /conversations?open=12 opens that chat straight away (the link on a web order).
+  const [search, setSearch] = useSearchParams();
+  const [openId, setOpenId] = useState(() => Number(search.get('open')) || null);
   const [starting, setStarting] = useState(false);
 
   async function startTest() {
@@ -88,7 +91,7 @@ export default function Conversations() {
         )}
       </Panel>
 
-      {openId && <Chat id={openId} onClose={() => { setOpenId(null); reload(); }} />}
+      {openId && <Chat id={openId} onClose={() => { setOpenId(null); if (search.has('open')) setSearch({}, { replace: true }); reload(); }} />}
     </>
   );
 }
@@ -266,6 +269,13 @@ function Chat({ id, onClose }) {
         <div className="conv-note">
           Application sent to the team: <Link to="/applications">{c.application.store_name}</Link> ({c.application.status}).
           {checking ? ' Claude is checking the photos…' : c.application.checked_at ? ' Photo check done.' : ''}
+        </div>
+      )}
+      {c.orders?.length > 0 && (
+        <div className="conv-note">
+          {c.orders.length === 1 ? 'Order' : 'Orders'} from this chat:{' '}
+          {c.orders.map((o, i) => <span key={o.order_number}>{i > 0 && ', '}{o.order_number} ({o.packs} packs, {money(o.total)}, {WEB_ORDER_STATUS[o.status]?.label.toLowerCase() || o.status})</span>)}.{' '}
+          <Link to="/web-orders">Web Orders</Link>
         </div>
       )}
       <div className="conv-note muted small">

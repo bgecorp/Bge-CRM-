@@ -36,6 +36,7 @@ class SystemContext
 
         Prediction rules (implemented in backend/app/Services/StockPredictor.php; tunable values come from GET /settings; never contradict them):
         - Every order (orders and web_orders tables) has a unique, permanent order_number like 261108K7Q2MX4P: the order date as YYMMDD plus 8 random characters. Use it, not the row id, to name or look up an order (GET /orders/{order_number}).
+        - web_orders holds orders from the public website and, with source "messenger", the ones the Messenger bot took in a chat (backend/app/Services/MessengerBot/ChatOrders.php; switch, price per pack and minimum are the messenger_order* settings). They are requests to confirm and ship: they are not in the orders table, so they do not feed predictions until a person records the delivered order for the customer.
         - Predictions come ONLY from each customer's order history per product (the orders table). Sales records and stock counts are kept for records and sales performance but do not affect predictions.
         - 1st order = baseline only, no prediction. 2nd order = first estimate (one interval). 3rd onward = refined (all intervals). Recalculated on every order. Same-day orders count as one.
         - A. Average daily consumption = packs of every order except the latest ÷ days between each of those orders and the next (pooled): (12 + 6) ÷ (5 + 4) = 2 packs/day. Optional recent weighting (recent_weighting, weighting_half_life_days).

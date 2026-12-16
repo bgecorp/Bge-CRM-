@@ -824,7 +824,7 @@ class Conversations
         // as a note after the tool's result instead.
         // The owner's pictures are read once: the list in the instructions and the tool must agree.
         $library = BotPicture::orderBy('id')->get();
-        $tools = self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'));
+        $tools = self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'), app(ChatOrders::class)->openFor($conversation));
         $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
         $state = BotPrompt::state($conversation, $formAttached || $this->formAsked);
 
@@ -918,6 +918,8 @@ class Conversations
                 'save_details' => $this->toolSaveDetails($conversation, $input),
                 'submit_application' => $this->toolSubmit($conversation, $input),
                 'ask_team' => $this->toolAskTeam($conversation, $input),
+                'place_order' => $this->toolPlaceOrder($conversation, $input),
+                'cancel_order' => $this->toolCancelOrder($conversation),
                 'send_form' => $this->toolSendForm($conversation),
                 'send_pictures' => $this->toolSendPictures($input),
                 'stop_follow_ups' => $this->toolStopFollowUps($conversation),
@@ -982,6 +984,26 @@ class Conversations
         return 'The note is saved for the team; the customer does not see it. Keep answering the customer yourself. Only if the customer asked to talk to a person, tell them a team member will reply here; otherwise do not mention a person or passing the chat.';
     }
 
+    private function toolPlaceOrder(MessengerConversation $conversation, array $input): string
+    {
+        [$order, $changed] = app(ChatOrders::class)->place($conversation, $input);
+        $packs = $order->items[0]['quantity'];
+        $payment = ChatOrders::PAYMENTS[$order->payment_method];
+
+        return ($changed ? 'The order the team had not confirmed yet is changed.' : 'The order is saved for the team.')
+            ." Order number {$order->order_number}: {$packs} packs, ₱".number_format((float) $order->total).", {$payment}, to {$order->address}."
+            .' Tell the customer in a short message that you have their order: the packs, the total and the order number, and that the LongLife team will confirm it here in the chat.'
+            .($order->payment_method === 'cod' ? ' They pay when it arrives.' : ' The team will send how to pay here in the chat; never ask for card numbers, PINs or codes.')
+            .' Do not promise a delivery date. The team already sees the order, so it needs no note; if the customer asks something about it that you cannot answer (for example when it arrives), that question does go to the team with ask_team.';
+    }
+
+    private function toolCancelOrder(MessengerConversation $conversation): string
+    {
+        $order = app(ChatOrders::class)->cancel($conversation);
+
+        return "Order {$order->order_number} is cancelled; the team had not confirmed it yet and sees that the customer cancelled. Tell the customer kindly that it is cancelled. Do not leave a note with ask_team for it.";
+    }
+
     /** Flags the chat "Needs a person" with this note. Notes the team has not handled yet are kept. */
     private function noteForTeam(MessengerConversation $conversation, string $reason): void
     {
@@ -1043,12 +1065,29 @@ class Conversations
     /**
      * @param  bool  $pictures  whether the owner has added pictures the bot can send
      * @param  bool  $followUps  whether the owner has follow-up messages switched on
+     * @param  bool  $orders  whether the bot takes orders in this chat
      */
-    public static function tools(bool $pictures = false, bool $followUps = false): array
+    public static function tools(bool $pictures = false, bool $followUps = false, bool $orders = false): array
     {
         $string = fn (string $description) => ['type' => 'string', 'description' => $description];
 
-        return array_merge($followUps ? [[
+        return array_merge($orders ? [[
+            'name' => 'place_order',
+            'description' => 'Save the customer\'s order of LongLife Corn Coffee packs for the team. Call it only when the customer has told you, in this chat, how many packs they want, that the delivery address is right, and how they want to pay. The system works out the price. Call it again if they change the number, the address or the payment before the team confirms.',
+            'inputSchema' => ['type' => 'object', 'required' => ['packs', 'payment_method'], 'properties' => [
+                'packs' => ['type' => 'integer', 'description' => 'How many packs'],
+                'payment_method' => ['type' => 'string', 'enum' => array_keys(ChatOrders::PAYMENTS), 'description' => 'How the customer said they want to pay (cod = cash on delivery)'],
+                'address' => $string('Complete delivery address, only when it is not the saved one'),
+                'customer_name' => $string('Full name of the person receiving, only when it is not the saved one'),
+                'phone' => $string('Contact number for the delivery, only when it is not the saved one'),
+                'note' => $string('Anything the team must know about this order, in one short sentence'),
+                'another_order' => ['type' => 'boolean', 'description' => 'True only when the customer wants one more order on top of the one they already have'],
+            ]],
+        ], [
+            'name' => 'cancel_order',
+            'description' => 'Cancel the customer\'s latest order from this chat, while the team has not confirmed it yet. Call it only when the customer clearly says they do not want the order anymore. To change the number of packs, the address or the payment, use place_order instead.',
+            'inputSchema' => ['type' => 'object', 'properties' => new \stdClass],
+        ]] : [], $followUps ? [[
             'name' => 'stop_follow_ups',
             'description' => 'Stop the follow-up messages for this customer. Call it when the customer says they are not interested, asks you to stop messaging them, or is annoyed by your messages. You still answer whenever they write.',
             'inputSchema' => ['type' => 'object', 'properties' => new \stdClass],

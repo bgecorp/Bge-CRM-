@@ -14,6 +14,7 @@ class WebOrder extends Model
     protected $fillable = [
         'customer_name', 'phone', 'address', 'city', 'notes', 'items', 'total', 'price_to_confirm',
         'payment_method', 'status', 'admin_notes', 'handled_by', 'ip_address',
+        'source', 'messenger_conversation_id', 'store_id',
     ];
 
     protected $casts = [
@@ -30,6 +31,12 @@ class WebOrder extends Model
     public function getReferenceAttribute(): ?string
     {
         return $this->order_number;
+    }
+
+    /** The chat the bot took this order in, when it did. */
+    public function conversation()
+    {
+        return $this->belongsTo(MessengerConversation::class, 'messenger_conversation_id');
     }
 
     public function handler()

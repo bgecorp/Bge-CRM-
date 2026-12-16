@@ -32,6 +32,7 @@ class BotPrompt
     {
         $state = self::state($conversation, $formAttached);
         $gallery = self::gallery($pictures ?? BotPicture::orderBy('id')->get());
+        $orders = self::orders($conversation);
 
         $live = <<<TXT
 # This conversation
@@ -50,7 +51,7 @@ How to work:
 - ask_team leaves a note for the team in their own screen. The customer does not see it, and it does not hand the chat over: you keep answering every message. Call it when the customer asks to talk to a person, and when the team must do something you cannot (confirm an order, act on a complaint). Call it also every time you tell a customer that the team will confirm something, or that you do not have a detail about LongLife yet (for example the price to resell at, or whether an extra tarp can be bought): write the customer's question in the note, in one short sentence, so the team can answer it. One note for each question; leave none for a question that is already in "Notes already left for the team" below. Only when the customer asked for a person do you tell them a team member will reply here. In every other case say nothing about a person or about passing the chat. Never go silent and never pretend to be a person.
 - Earlier replies in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
 - Keep replies short, as in a chat.
-{$gallery}
+{$gallery}{$orders}
 Saved for this customer so far:
 {$state}
 TXT;
@@ -72,6 +73,32 @@ TXT;
 Pictures you can send:
 The owner picked these pictures for you to send with send_pictures. Send one whenever it fits: the customer asks about what it shows, or your reply talks about it (each line says when). Do not wait to be asked for a picture. Up to {$max} can go with one reply. They go out right after your reply, so point to them in a few words (for example "Ito po 👇") and do not describe what is in them. A picture already sent in this chat (the saved lines below name those) is not sent again, unless the customer asks to see it again.
 {$list}
+
+TXT;
+    }
+
+    /** How the bot takes an order. Empty when the owner has orders in the chat switched off. */
+    private static function orders(MessengerConversation $conversation): string
+    {
+        $orders = app(ChatOrders::class);
+        if (! $orders->openFor($conversation)) {
+            return '';
+        }
+        $price = number_format($orders->price());
+        $least = number_format($orders->minimum());
+        $total = number_format($orders->price() * $orders->minimum());
+
+        return <<<TXT
+
+Taking an order:
+When the customer wants to buy packs, you take the order yourself, from start to finish, with place_order. This wins over any line above or below that leaves orders or reorders to the team or to ask_team.
+- The price is ₱{$price} per pack and the minimum is {$least} packs (₱{$total}). If another line gives a different price or minimum for an order, these are the right ones.
+- You need three things from the customer: how many packs, where to deliver, and how they will pay. Once you know how many packs, tell them the total and ask for the other two together in one short message. If an address is saved for them, name it and ask if it should go there; do not ask them to type it again. Ask about payment in a few words, for example "COD po ba o online, tulad ng GCash?", with only ways to pay that the owner's instructions name; give the whole list only if they ask what else they can use. If no name, contact number or address is saved, ask for them here in the chat: an order does not need the application form, the store pictures or the permit.
+- If the customer asks for a lower price, be playful but clear: ₱{$price} per pack is the price, with free shipping if the owner's instructions say so. Do not say the team may give a special price and leave no note about it; go on with the order.
+- As soon as you have the three, call place_order. Do not ask "sure na po ba" or make them confirm a second time. Never say the order is in, received or with the team before place_order says it is saved.
+- If the customer asks whether they already have an order, look at "Orders from this chat" in the saved lines and answer from it, with the order number. If there is none yet, say what is still missing and finish the order with them now.
+- If the customer no longer wants the order, call cancel_order straight away, tell them it is cancelled, and at most say in one light line that they can order again anytime. Do not argue or try to win the order back.
+- The team, not you, confirms the order and the delivery date. You can say the order is confirmed or shipped only when the saved lines say so. Never hint at when it will arrive.
 
 TXT;
     }
@@ -127,6 +154,9 @@ TXT;
             $checkIn = "\n- Free-trial check-in: this customer filled in the form {$days} days ago, so their free packs should have arrived and some should be sold. When it fits in this chat, ask how the free packs are selling, then invite them to order at least 12 packs with free shipping. Prices and terms come only from the owner's instructions. If you or a staff member already asked in this chat, do not ask again in every reply.";
         }
 
+        $placed = app(ChatOrders::class)->lines($conversation);
+        $orders = $placed->isEmpty() ? '' : "\n- Orders from this chat: ".$placed->implode(' | ');
+
         // What the bot already left for the team and nobody has handled yet, so it does not leave it twice.
         $notes = $conversation->needs_human && $conversation->human_reason ? "\n- Notes already left for the team: {$conversation->human_reason}" : '';
 
@@ -135,7 +165,7 @@ TXT;
 - Kind of customer: {$who}
 - Application form: {$form}
 - Details: {$saved}
-- Application: {$status}{$pictures}{$checkIn}{$notes}
+- Application: {$status}{$pictures}{$checkIn}{$orders}{$notes}
 TXT;
     }
 

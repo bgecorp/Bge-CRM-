@@ -1,0 +1,85 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api.js';
+import { Panel, useApi } from '../components.jsx';
+import { money } from '../format.js';
+
+const whole = (value, max) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : null;
+};
+
+/** The owner's switch that lets the bot take orders in the chat, with the price and minimum it uses. */
+export default function ChatOrdersPanel() {
+  const { data, reload } = useApi(() => api.get('/settings'), []);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (!data) return null;
+  const values = form ?? {
+    on: !!data.messenger_orders,
+    price: String(data.messenger_order_pack_price),
+    min: String(data.messenger_order_min_packs),
+  };
+  const change = (patch) => {
+    setSaved(false);
+    setError('');
+    setForm({ ...values, ...patch });
+  };
+  const price = whole(values.price, 10000);
+  const min = whole(values.min, 1000);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!price || !min) {
+      setError('The price must be a whole number from 1 to 10,000, and the minimum from 1 to 1,000 packs.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.put('/settings', { messenger_orders: values.on, messenger_order_pack_price: price, messenger_order_min_packs: min });
+      setForm(null);
+      setSaved(true);
+      reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel title="Orders in the chat">
+      <form onSubmit={submit} className="follow-ups">
+        <label className="field checkbox follow-ups-switch">
+          <span><input type="checkbox" checked={values.on} onChange={(e) => change({ on: e.target.checked })} /> Let the bot take orders</span>
+          <span className="field-hint">
+            The bot asks how many packs, checks the delivery address and how the customer will pay, then puts the order on the Web Orders page as New.
+            Your team still confirms and ships it. While this is off, the bot only leaves a note for your team, except in a test chat, where you can try it.
+          </span>
+        </label>
+
+        <div className="follow-ups-step">
+          <span>Price per pack ₱</span>
+          <input type="number" min="1" max="10000" value={values.price} onChange={(e) => change({ price: e.target.value })} aria-label="Price per pack in pesos" />
+          <span>Minimum order</span>
+          <input type="number" min="1" max="1000" value={values.min} onChange={(e) => change({ min: e.target.value })} aria-label="Minimum packs in one order" />
+          <span>packs{price && min ? ` (${money(price * min)})` : ''}</span>
+        </div>
+
+        <p className="muted small">
+          Every order in the chat uses this price and minimum. If you change them, change them in the bot’s instructions above too, so the bot says the same when a customer only asks.
+          See the orders in <Link to="/web-orders">Web Orders</Link>.
+        </p>
+
+        <div className="form-actions">
+          {error && <span className="field-error">{error}</span>}
+          {saved && <span className="muted">Saved. {data.messenger_orders ? 'The bot takes orders in the chat.' : 'The bot does not take orders; it leaves a note for your team.'}</span>}
+          <button className="btn btn-primary" disabled={!form || busy}>Save</button>
+        </div>
+      </form>
+    </Panel>
+  );
+}

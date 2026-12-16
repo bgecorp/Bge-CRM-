@@ -50,6 +50,11 @@ class CrmSettings
         // The owner's wording for it. {store} becomes the store's name, {name} the owner's name.
         // No number of packs, price or delivery date in it: those live in the bot's instructions.
         'applications_approved_message' => "Good news po! 🎉 Approved na po ang {store} para sa free packs ng LongLife Corn Coffee. Ihahanda na po namin at ipapadala sa address na nilagay n'yo sa form. Kung may tanong po kayo, i-message lang kami dito. Salamat po! ☕",
+        // Orders in the chat: the bot takes an order itself and puts it on the Web Orders page.
+        // Off until the owner switches it on. The price and the minimum used for the order are these.
+        'messenger_orders' => false,
+        'messenger_order_pack_price' => 68,
+        'messenger_order_min_packs' => 12,
     ];
 
     public const RULES = [
@@ -72,7 +77,11 @@ class CrmSettings
         'applications_auto_approve_daily_limit' => ['integer', 'min:1', 'max:500'],
         'applications_approved_message_on' => ['boolean'],
         'applications_approved_message' => ['string', 'min:10', 'max:1000'],
+        'messenger_orders' => ['boolean'],
+        'messenger_order_pack_price' => ['integer', 'min:1', 'max:10000'],
+        'messenger_order_min_packs' => ['integer', 'min:1', 'max:1000'],
     ];
+
     private ?array $cache = null;
 
     public function all(): array

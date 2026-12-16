@@ -7,7 +7,8 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 /**
- * Orders from the public landing page. Anyone can see the offers and place an
+ * Orders from the public landing page, and the ones the Messenger bot takes in a chat
+ * (App\Services\MessengerBot\ChatOrders). On the landing page anyone can see the offers and place an
  * order (cash on delivery); only the super admin can list and update them.
  * Prices always come from config/landing.php, never from the visitor.
  */
@@ -75,7 +76,7 @@ class WebOrderController extends Controller
     {
         $base = WebOrder::query();
         $orders = (clone $base)
-            ->with('handler:id,name')
+            ->with(['handler:id,name', 'conversation:id,channel,customer_name'])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
             ->when($request->filled('search'), function ($q) use ($request) {
                 $term = '%'.$request->string('search')->trim().'%';
@@ -102,7 +103,7 @@ class WebOrderController extends Controller
 
         $webOrder->update($data + ['handled_by' => $request->user()->id]);
 
-        return $webOrder->load('handler:id,name');
+        return $webOrder->load(['handler:id,name', 'conversation:id,channel,customer_name']);
     }
 
     public function destroy(WebOrder $webOrder)

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\MessengerConversation;
 use App\Models\MessengerMessage;
+use App\Models\WebOrder;
 use App\Services\CrmSettings;
 use App\Services\MessengerBot\Conversations;
 use App\Services\MessengerBot\ManyChatSettings;
@@ -166,6 +167,9 @@ class ConversationController extends Controller
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
             // Opens the customer's form on this same site, so staff can see what the customer sees.
             'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token.($conversation->customer_type ? '?as='.$conversation->customer_type : '') : null,
+            // Orders the bot took in this chat, newest first.
+            'orders' => WebOrder::where('messenger_conversation_id', $conversation->id)->latest('id')->get()
+                ->map(fn (WebOrder $o) => $o->only(['order_number', 'status', 'total']) + ['packs' => collect($o->items)->sum('quantity')]),
             'server_time' => now()->toIso8601String(),
         ]);
     }

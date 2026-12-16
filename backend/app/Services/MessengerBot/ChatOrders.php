@@ -1,0 +1,164 @@
+<?php
+
+namespace App\Services\MessengerBot;
+
+use App\Models\MessengerConversation;
+use App\Models\WebOrder;
+use App\Services\CrmSettings;
+use App\Services\TrialCheckIns;
+use Illuminate\Support\Collection;
+use RuntimeException;
+
+/**
+ * Orders the bot takes in a chat. They land on the Web Orders page as "new", for the team to
+ * confirm and ship. The price and the minimum come from Settings, never from the bot or the
+ * customer: the bot only passes how many packs, where to, and how the customer wants to pay.
+ */
+class ChatOrders
+{
+    public const PRODUCT = 'LongLife Corn Coffee';
+
+    /** How a customer can ask to pay. The owner's instructions decide which ones the bot offers. */
+    public const PAYMENTS = [
+        'cod' => 'Cash on delivery', 'gcash' => 'GCash', 'qrph' => 'QR Ph', 'card' => 'Credit card',
+        'shopeepay' => 'ShopeePay', 'spaylater' => 'SPayLater', 'other' => 'Other',
+    ];
+
+    /** More packs than this in one chat order is for a person to look at first. */
+    public const MAX_PACKS = 1000;
+
+    public function __construct(private CrmSettings $settings, private TrialCheckIns $checkIns) {}
+
+    public function on(): bool
+    {
+        return (bool) $this->settings->get('messenger_orders');
+    }
+
+    public function price(): int
+    {
+        return (int) $this->settings->get('messenger_order_pack_price');
+    }
+
+    public function minimum(): int
+    {
+        return (int) $this->settings->get('messenger_order_min_packs');
+    }
+
+    /**
+     * Test chats take orders even while the switch is off, so the owner can try it before real customers get it.
+     * An agent of a distributor talks prices and terms with the team, unless the team made them a customer.
+     */
+    public function openFor(MessengerConversation $conversation): bool
+    {
+        return ($this->on() || $conversation->channel === 'test') && ($conversation->customer_type !== 'agent' || $conversation->application?->store_id !== null);
+    }
+
+    /**
+     * Saves the order, or changes the one still waiting for the team.
+     *
+     * @return array{0: WebOrder, 1: bool} the order, and whether an earlier one was changed
+     */
+    public function place(MessengerConversation $conversation, array $input): array
+    {
+        if (! $this->openFor($conversation)) {
+            throw new RuntimeException('Orders are not taken in this chat. Leave the order for the team with ask_team and say the team will confirm.');
+        }
+        $packs = filter_var($input['packs'] ?? null, FILTER_VALIDATE_INT);
+        if ($packs === false || $packs < 1) {
+            throw new RuntimeException('Say how many packs, as a whole number.');
+        }
+        if ($packs < $this->minimum()) {
+            throw new RuntimeException("Nothing was saved: the minimum order is {$this->minimum()} packs (₱".number_format($this->minimum() * $this->price()).'). Tell the customer kindly and invite them to make it at least that many.');
+        }
+        if ($packs > self::MAX_PACKS) {
+            throw new RuntimeException('Nothing was saved: an order this big is for the team. Make sure of the number with the customer, then leave it with ask_team.');
+        }
+        $payment = $input['payment_method'] ?? null;
+        if (! is_string($payment) || ! isset(self::PAYMENTS[$payment])) {
+            throw new RuntimeException('Ask the customer how they want to pay first.');
+        }
+
+        // A change keeps what the earlier order had (a typed address, a note) unless the customer gives something new.
+        $another = filter_var($input['another_order'] ?? false, FILTER_VALIDATE_BOOL);
+        $open = $another ? null : WebOrder::where('messenger_conversation_id', $conversation->id)->whereIn('status', ['new', 'confirmed'])->latest('id')->first();
+        if ($open?->status === 'confirmed') {
+            throw new RuntimeException("Order {$open->order_number} is already confirmed by the team, so it cannot be changed here. If the customer wants to change it, leave that for the team with ask_team. If this is one more order on top of it, call place_order again with another_order set to true.");
+        }
+
+        $details = $conversation->details ?? [];
+        $given = fn (string $key, int $max) => is_scalar($input[$key] ?? null) && trim((string) $input[$key]) !== '' ? mb_substr(trim((string) $input[$key]), 0, $max) : null;
+        $newAddress = $given('address', 500);
+        $order = [
+            'customer_name' => $given('customer_name', 255) ?? $open?->customer_name ?? (($details['owner_name'] ?? null) ?: $conversation->customer_name),
+            'phone' => $given('phone', 30) ?? $open?->phone ?? ($details['phone'] ?? null),
+            'address' => $newAddress ?? $open?->address ?? ($details['address'] ?? null),
+        ];
+        $missing = array_keys(array_filter([
+            'full name' => ! $order['customer_name'], 'contact number' => ! $order['phone'], 'complete delivery address' => ! $order['address'],
+        ]));
+        if ($missing) {
+            throw new RuntimeException('Nothing was saved yet. Still needed for the order: '.implode(', ', $missing).'. Ask the customer for it here in the chat.');
+        }
+        if (strlen(preg_replace('/\D/', '', $order['phone'])) < 7) {
+            throw new RuntimeException('Nothing was saved yet: the contact number is not complete. Ask the customer for it again.');
+        }
+
+        $store = $details['store_name'] ?? null;
+        $note = $given('note', 600);
+        $order += [
+            // The form's address line already names the city; a newly typed address is kept as typed.
+            'city' => $newAddress !== null ? '' : ($open?->city ?? mb_substr((string) ($details['city'] ?? ''), 0, 120)),
+            'notes' => $open && $note === null ? $open->notes : (implode(' · ', array_filter([$store ? "Store: {$store}" : null, $note])) ?: null),
+            'items' => [[
+                'offer' => 'chat-corn-coffee', 'name' => self::PRODUCT, 'deal' => '₱'.number_format($this->price()).' per pack',
+                'packs' => 1, 'price' => $this->price(), 'quantity' => $packs, 'subtotal' => $packs * $this->price(),
+            ]],
+            'total' => $packs * $this->price(),
+            'price_to_confirm' => false,
+            'payment_method' => $payment,
+        ];
+
+        if ($open) {
+            $open->update($order);
+
+            return [$open, true];
+        }
+        $storeId = $conversation->application?->store_id;
+        $new = WebOrder::create($order + [
+            'source' => $conversation->channel === 'test' ? 'test_chat' : 'messenger',
+            'messenger_conversation_id' => $conversation->id,
+            'store_id' => $storeId,
+        ]);
+        if ($storeId) {
+            // The customer ordered: nobody needs to invite them to a first order anymore.
+            $this->checkIns->closeIfOrdered($storeId);
+        }
+
+        return [$new, false];
+    }
+
+    /** The customer changed their mind before the team confirmed: the order stays on the page, marked cancelled. */
+    public function cancel(MessengerConversation $conversation): WebOrder
+    {
+        $order = WebOrder::where('messenger_conversation_id', $conversation->id)->whereIn('status', ['new', 'confirmed', 'shipped'])->latest('id')->first();
+        if (! $order) {
+            throw new RuntimeException('There is no open order from this chat to cancel.');
+        }
+        if ($order->status !== 'new') {
+            throw new RuntimeException("Order {$order->order_number} is already {$order->status} by the team, so it cannot be cancelled here. Leave the request for the team with ask_team and tell the customer the team will answer it.");
+        }
+        $order->update(['status' => 'cancelled', 'admin_notes' => 'Cancelled by the customer in the chat.']);
+
+        return $order;
+    }
+
+    /** The customer's latest orders from this chat, newest first, as the bot reads them. */
+    public function lines(MessengerConversation $conversation): Collection
+    {
+        $status = ['new' => 'received, waiting for the team to confirm', 'confirmed' => 'confirmed by the team', 'shipped' => 'shipped', 'delivered' => 'delivered', 'cancelled' => 'cancelled'];
+
+        return WebOrder::where('messenger_conversation_id', $conversation->id)->latest('id')->limit(3)->get()->map(fn (WebOrder $o) => "order {$o->order_number} of {$o->created_at->timezone('Asia/Manila')->format('M j')}: "
+            .collect($o->items)->map(fn ($i) => "{$i['quantity']} packs of {$i['name']}")->implode(', ')
+            .', ₱'.number_format((float) $o->total).', '.(self::PAYMENTS[$o->payment_method] ?? $o->payment_method).", to {$o->address}. Status: ".($status[$o->status] ?? $o->status));
+    }
+}

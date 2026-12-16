@@ -6,6 +6,7 @@ use App\Models\FollowUp;
 use App\Models\MessengerConversation;
 use App\Models\Order;
 use App\Models\StoreApplication;
+use App\Models\WebOrder;
 use Carbon\CarbonImmutable;
 
 /**
@@ -56,7 +57,7 @@ class TrialCheckIns
         ];
 
         // A customer who already ordered needs no invitation to order: the first-order reminder takes over.
-        if ($this->paidOrder($application->store_id)) {
+        if ($this->orderedOn($application->store_id)) {
             $this->closeIfOrdered($application->store_id);
 
             return;
@@ -89,19 +90,24 @@ class TrialCheckIns
      */
     public function closeIfOrdered(int $storeId): void
     {
-        $order = $this->paidOrder($storeId);
-        if ($order === null) {
+        $ordered = $this->orderedOn($storeId);
+        if ($ordered === null) {
             return;
         }
         FollowUp::where('store_id', $storeId)->where('type', self::TYPE)->where('status', 'pending')->get()->each->update([
             'status' => 'cancelled',
-            'outcome_notes' => 'Closed automatically: the customer already ordered ('.CarbonImmutable::parse($order->delivered_at)->format('M j').'), so the first-order reminder takes over.',
+            'outcome_notes' => 'Closed automatically: the customer already ordered ('.$ordered->format('M j').'), so the first-order reminder takes over.',
         ]);
     }
 
-    private function paidOrder(int $storeId): ?Order
+    /** The day of the first paid order: one recorded for the store, or one the bot took in the chat. */
+    private function orderedOn(int $storeId): ?CarbonImmutable
     {
-        return Order::where('store_id', $storeId)->where('amount', '>', 0)->orderBy('delivered_at')->first();
+        $delivered = Order::where('store_id', $storeId)->where('amount', '>', 0)->min('delivered_at');
+        $chat = WebOrder::where('store_id', $storeId)->where('status', '!=', 'cancelled')->min('created_at');
+        $day = $delivered ?? $chat;
+
+        return $day === null ? null : CarbonImmutable::parse($day);
     }
 
     /** Every recently approved application: a missed one gets its reminder, open ones get today's rules. */

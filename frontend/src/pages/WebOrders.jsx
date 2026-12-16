@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { MessageSquare, Phone } from 'lucide-react';
 import { api, qs } from '../api.js';
 import { ConfirmDelete, Empty, Field, Loading, Modal, OrderNo, PageHeader, Panel, useApi } from '../components.jsx';
@@ -12,11 +13,14 @@ export const WEB_ORDER_STATUS = {
   cancelled: { label: 'Cancelled', tone: 'neutral' },
 };
 
+// How the customer said they will pay. Orders from the website are always cash on delivery.
+const PAYMENT = { cod: 'Cash on delivery', gcash: 'GCash', qrph: 'QR Ph', card: 'Credit card', shopeepay: 'ShopeePay', spaylater: 'SPayLater', other: 'Other: ask the customer' };
+
 function when(value) {
   return new Date(value).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-/** Orders customers placed on the public landing page. */
+/** Orders customers placed on the public landing page, and the ones the bot took in Messenger. */
 export default function WebOrders() {
   const [status, setStatus] = useState('new');
   const [search, setSearch] = useState('');
@@ -30,7 +34,7 @@ export default function WebOrders() {
 
   return (
     <>
-      <PageHeader title="Web orders" subtitle="Orders placed on your website (cash on delivery)" />
+      <PageHeader title="Web orders" subtitle="Orders from your website and from the Messenger bot" />
 
       <div className="toolbar">
         <div className="tabs">
@@ -45,7 +49,7 @@ export default function WebOrders() {
       </div>
 
       <Panel flush>
-        <p className="notice">Call or text each new order to confirm it, then move it along: Confirmed → Shipped → Delivered.</p>
+        <p className="notice">Confirm each new order with the customer (call, text, or their chat), then move it along: Confirmed → Shipped → Delivered.</p>
         <Loading error={error} loading={loading && !data} />
         {data && data.orders.length === 0 && <Empty>No orders here yet.</Empty>}
         {data && data.orders.length > 0 && (
@@ -67,6 +71,12 @@ export default function WebOrders() {
                   <td>
                     <OrderNo value={o.order_number} />
                     <div className="muted small">{when(o.created_at)}</div>
+                    {o.source !== 'website' && (
+                      <div className="small">
+                        {o.source === 'test_chat' ? 'Test chat, not a real order' : 'From Messenger'}
+                        {o.messenger_conversation_id && <> · <Link to={`/conversations?open=${o.messenger_conversation_id}`}>Open chat</Link></>}
+                      </div>
+                    )}
                   </td>
                   <td className="keep">
                     {o.customer_name}
@@ -82,11 +92,12 @@ export default function WebOrders() {
                   </td>
                   <td className="num">
                     {money(o.total)}
+                    <div className="muted small">{PAYMENT[o.payment_method] || o.payment_method}</div>
                     {o.price_to_confirm && <div className="muted small">+ price to confirm</div>}
                   </td>
                   <td>
                     {o.address}
-                    <div className="muted small">{o.city}</div>
+                    {o.city && !o.address.includes(o.city) && <div className="muted small">{o.city}</div>}
                     {o.notes && <div className="muted small">“{o.notes}”</div>}
                   </td>
                   <td className="keep">
