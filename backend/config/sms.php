@@ -24,7 +24,7 @@ return [
     // The count starts again at midnight (the timezone below), and the bot then answers again by itself.
     'max_bot_replies_per_day' => 25,
     // Sent once that day, when the customer texts again after the limit. Kept under 160 characters (one text).
-    'limit_reply' => 'Pasensya na po, naabot na ang limit ng text replies namin for today. Text lang po ulit kayo bukas, o i-message kami sa LongLife Facebook Page. Salamat po!',
+    'limit_reply' => 'Pasensya na po, naabot na ang limit ng text replies namin today. Text po ulit bukas, o i-message kami sa Facebook: Free Sample LongLife Corn Coffee. Salamat po!',
     // The longest text that goes out (four parts of a plain text).
     'max_chars' => 600,
 
