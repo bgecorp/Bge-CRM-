@@ -19,15 +19,23 @@ async function request(method, path, body) {
   // Signed out elsewhere, expired, or the account was turned off.
   if (res.status === 401 && path !== '/login') signalSignedOut();
   if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  // An answer that is not the data a page expects, such as an empty one while the site is being updated,
+  // is an error the page can show. Passed on as if it were data, it breaks the page that reads it.
+  const data = await res.json().catch(() => null);
+  if (res.ok && (data === null || typeof data !== 'object')) {
+    const err = new Error('The site did not answer properly. It may be updating. Try again in a moment.');
+    err.status = res.status;
+    err.errors = {};
+    throw err;
+  }
   if (!res.ok) {
     const err = new Error(
       res.status === 404 ? 'This record no longer exists.'
         : res.status === 403 ? 'Your account does not have access to this.'
-          : data.message || `Request failed (${res.status})`,
+          : data?.message || `Request failed (${res.status})`,
     );
     err.status = res.status;
-    err.errors = data.errors || {};
+    err.errors = data?.errors || {};
     throw err;
   }
   return data;

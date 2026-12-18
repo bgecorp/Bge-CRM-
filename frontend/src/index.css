@@ -285,6 +285,10 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 .empty { padding: 24px 16px; color: var(--muted); text-align: center; }
 .alert { padding: 12px 16px; border-radius: var(--radius); }
 .alert-error { background: var(--danger-bg); color: var(--danger); border: 1px solid #f6c4c4; }
+/* Shown in place of an empty window when a page breaks. */
+.page-error { max-width: 440px; margin: 18vh auto 0; padding: 0 20px; text-align: center; }
+.page-error h1 { font-size: 20px; margin: 0 0 8px; }
+.page-error p { color: var(--muted); margin: 0 0 18px; }
 .notice { margin: 0; padding: 10px 18px; background: #f6f9fe; border-bottom: 1px solid var(--border); color: #475169; font-size: 13px; }
 .notice.boxed { border: 1px solid var(--border); border-radius: var(--radius); }
 .fb-mark { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 6px; margin-left: 4px; background: #1877f2; color: #fff; border-radius: 4px; vertical-align: 1px; }

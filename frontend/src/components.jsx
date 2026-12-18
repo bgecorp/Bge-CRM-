@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { Component, useEffect, useState, useCallback } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { STATUS_GUIDE, money, num, stockStatus } from './format.js';
 
@@ -220,4 +220,27 @@ export function OrderNo({ value }) {
       </button>
     </span>
   );
+}
+
+/**
+ * If a page breaks while it draws, say so and offer a way back, in place of an empty window.
+ * (React only does this with a class.)
+ */
+export class PageError extends Component {
+  state = { broken: false };
+
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+
+  render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <div className="page-error">
+        <h1>This page could not be shown</h1>
+        <p>The site may be updating. Load the page again to carry on.</p>
+        <button className="btn btn-primary" onClick={() => window.location.reload()}>Load the page again</button>
+      </div>
+    );
+  }
 }
