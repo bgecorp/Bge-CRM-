@@ -917,7 +917,9 @@ class Conversations
     }
 
     /**
-     * The reply itself, with its order buttons when it has any. Messenger puts buttons on a message
+     * The reply itself, with its order buttons when it has any. When the bot put the question in a
+     * paragraph of its own (the address, after the total), that paragraph goes out as its own message
+     * with the buttons on it, after the rest. Messenger puts buttons on a message
      * of up to 640 characters: a longer reply goes out first and the buttons follow under a short line.
      * If ManyChat will not send the buttons, the customer still gets the reply and types their answer.
      *
@@ -930,6 +932,14 @@ class Conversations
             $client->sendText($subscriber, $text);
 
             return;
+        }
+        $parts = preg_split('/\n\s*\n/', trim($text));
+        if (count($parts) === 1 && str_starts_with($buttons[0]['value'], 'address:')) {
+            $parts = $this->addressQuestionApart($conversation, $parts[0]);
+        }
+        if (count($parts) > 1 && mb_strlen(end($parts)) <= 640) {
+            $text = array_pop($parts);
+            $client->sendText($subscriber, implode("\n\n", $parts));
         }
         $fits = mb_strlen($text) <= 640;
         if (! $fits) {
@@ -947,6 +957,28 @@ class Conversations
                 $client->sendText($subscriber, $text);
             }
         }
+    }
+
+    /**
+     * The bot wrote the total and the address question in one paragraph: cuts it where the sentence
+     * that names the saved address begins. Left whole when that place cannot be told for sure.
+     *
+     * @return list<string>
+     */
+    private function addressQuestionApart(MessengerConversation $conversation, string $text): array
+    {
+        // The first two words of the address are enough to find it: the bot may write it a little differently ("12B Mabuhay St").
+        preg_match_all('/[\p{L}\p{N}]+/u', (string) app(ChatOrders::class)->savedAddress($conversation), $words);
+        if (count($words[0]) < 2) {
+            return [$text];
+        }
+        $start = '\b'.preg_quote($words[0][0], '/').'[^\p{L}\p{N}]+'.preg_quote($words[0][1], '/').'\b';
+        // Everything up to the last end of a sentence before the address, with an emoji after it if there is one.
+        if (! preg_match("/^(.*[.!?…][^\\p{L}\\p{N}₱]*\\s)((?:(?![.!?…]\\s).)*?{$start}.*)$/isu", $text, $m)) {
+            return [$text];
+        }
+
+        return [trim($m[1]), trim($m[2])];
     }
 
     /** The customer gets the designed picture; if it cannot be made or sent, the same summary goes out as text. */
@@ -1427,7 +1459,7 @@ class Conversations
 
         return $kind === 'packs'
             ? "These buttons go out right under your reply: {$captions}. In your reply, ask how many packs in one or two short sentences and say they can tap one below or type another number. Do not list the three choices or their totals in your text."
-            : "These buttons go out right under your reply: {$captions}. Your reply must name the saved address, which is \"{$orders->savedAddress($conversation)}\", and ask if the order goes there. Do not ask them to type it again.";
+            : "These buttons go out right under your reply: {$captions}. Your reply must name the saved address, which is \"{$orders->savedAddress($conversation)}\", and ask if the order goes there. Do not ask them to type it again. Write two paragraphs with an empty line between them: first the number of packs and the total, then only the address question. The customer gets the second one as its own message, with the buttons on it.";
     }
 
     /** The order summary the way this chat can carry it: the full page in Messenger, a few plain lines in a text. */

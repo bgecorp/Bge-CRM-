@@ -497,9 +497,12 @@ class ChatOrdersTest extends TestCase
         $service->answer($chat->fresh()); // In a test the reply may already be out; then this does nothing.
         $this->assertSame('[The customer tapped the button: 24 packs ₱1,632]', $chat->messages()->where('sender', 'customer')->get()->last()->text);
         $this->assertStringContainsString('[The customer tapped the button: 24 packs ₱1,632]', json_encode($claude->calls[0]['messages'], JSON_UNESCAPED_UNICODE));
-        $this->assertCount(2, $sender->sent);
-        $this->assertSame(['Tama ang address', 'Iba ang address'], array_column($sender->sent[1][3], 'caption'));
-        $this->assertSame(['address:same', 'address:other'], array_column(array_column($sender->sent[1][3], 'payload'), 'order'));
+        // The total goes out first, then the address question as its own message with the buttons.
+        $this->assertCount(3, $sender->sent);
+        $this->assertSame(['text', 'Ayos, 24 packs po, ₱1,632 lahat!'], $sender->sent[1]);
+        $this->assertSame('Ipapadala po ba natin sa 12B, Mabuhay St?', $sender->sent[2][1]);
+        $this->assertSame(['Tama ang address', 'Iba ang address'], array_column($sender->sent[2][3], 'caption'));
+        $this->assertSame(['address:same', 'address:other'], array_column(array_column($sender->sent[2][3], 'payload'), 'order'));
 
         // ManyChat's other shape (the values inside "payload") works too. The order is saved, and that reply carries no buttons.
         $this->fakeClaude([
@@ -511,7 +514,7 @@ class ChatOrdersTest extends TestCase
         $order = WebOrder::sole();
         $this->assertSame([24, 1632.0, 'cod', 'messenger'], [$order->items[0]['quantity'], (float) $order->total, $order->payment_method, $order->source]);
         $this->assertStringStartsWith('12B, Mabuhay St', $order->address);
-        $this->assertSame(['text', 'Salamat po, naka-save na ang order niyo!'], $sender->sent[2]);
+        $this->assertSame(['text', 'Salamat po, naka-save na ang order niyo!'], $sender->sent[3]);
         $this->assertNull($chat->messages()->where('text', 'Salamat po, naka-save na ang order niyo!')->sole()->buttons);
     }
 
@@ -649,5 +652,62 @@ class ChatOrdersTest extends TestCase
         // The buttons of a real chat cannot be tapped from the CRM: only the customer taps those.
         $real = $this->chat(['channel' => 'manychat', 'external_id' => '555005']);
         $this->postJson("/api/conversations/{$real->id}/choose", ['order_button' => 'packs:12'])->assertStatus(422);
+    }
+
+    public function test_the_address_question_goes_out_as_its_own_message_with_the_buttons_on_it(): void
+    {
+        $total = 'Sige po, 50 packs, ₱3,400 lahat, libre ang shipping at COD!';
+        $question = 'Sa 12B, Mabuhay St pa rin po ba ipapadala? I-tap lang po sa baba 😊';
+        $sender = $this->fakeMessenger();
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => '555006']);
+        $service = app(Conversations::class);
+
+        $claude = $this->fakeClaude($this->buttonsCall('address', "{$total}\n\n{$question}"));
+        $service->customerMessage($chat, '50 pcs');
+        $service->answer($chat->fresh());
+        $this->assertStringContainsString('Write two paragraphs', collect($claude->calls[1]['messages'])->last()['content'][0]['content']);
+        $this->assertSame(['text', $total], $sender->sent[0]);
+        $this->assertSame(['buttons', $question], array_slice($sender->sent[1], 0, 2));
+        $this->assertSame(['Tama ang address', 'Iba ang address'], array_column($sender->sent[1][3], 'caption'));
+        $this->assertCount(2, $sender->sent);
+        // The team sees it as the one reply it is.
+        $this->assertSame("{$total}\n\n{$question}", $chat->messages()->get()->last()->text);
+
+        // ManyChat refuses the buttons: both parts still arrive, each once.
+        $sender = $this->fakeMessenger(true);
+        $this->fakeClaude($this->buttonsCall('address', "{$total}\n\n{$question}"));
+        $service->customerMessage($chat->fresh(), '50 pcs po ulit');
+        $service->answer($chat->fresh());
+        $this->assertSame([['text', $total], ['text', $question]], $sender->sent);
+    }
+
+    public function test_the_address_question_is_cut_off_even_when_the_bot_writes_one_paragraph(): void
+    {
+        $sender = $this->fakeMessenger();
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => '555007']);
+        $service = app(Conversations::class);
+        $send = function (string $reply, string $kind = 'address') use ($service, $chat, $sender): array {
+            $sender->sent = [];
+            $this->fakeClaude($this->buttonsCall($kind, $reply));
+            $service->customerMessage($chat->fresh(), '50 pcs');
+            $service->answer($chat->fresh());
+
+            return array_column($sender->sent, 1);
+        };
+
+        // The reply of 2026-12-18, word for word.
+        $total = 'Sige po, 50 packs, ₱3,400 lahat, libre ang shipping at COD, kaya pagdating na kayo magbabayad!';
+        $question = 'Sa 12B, Mabuhay St, Brgy. Central, Quezon City, Metro Manila (Landmark: Sari) pa rin po ba ipapadala? I-tap lang po sa baba 😊';
+        $this->assertSame([$total, $question], $send("{$total} {$question}"));
+        $this->assertSame('buttons', $sender->sent[1][0]);
+
+        // The address written a little differently, and an emoji at the end of the first sentence.
+        $this->assertSame(['Ayos! 12 packs po, ₱816 lahat. 😊', 'Ipapadala po ba natin sa 12B Mabuhay St, Brgy. Central?'], $send('Ayos! 12 packs po, ₱816 lahat. 😊 Ipapadala po ba natin sa 12B Mabuhay St, Brgy. Central?'));
+
+        // Nothing before the question, or the address is not there as saved: one message, as written.
+        $this->assertSame([$question], $send($question));
+        $this->assertSame(['Sige po! Sa dati pa rin po ba ipapadala?'], $send('Sige po! Sa dati pa rin po ba ipapadala?'));
+        // The question about the packs stays one message.
+        $this->assertSame(['Sige po! Ilang packs po?'], $send('Sige po! Ilang packs po?', 'packs'));
     }
 }
