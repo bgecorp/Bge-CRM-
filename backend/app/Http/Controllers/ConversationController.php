@@ -11,6 +11,7 @@ use App\Services\MessengerBot\Conversations;
 use App\Services\MessengerBot\ManyChatSettings;
 use App\Services\Sms\SmsTexts;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use RuntimeException;
@@ -32,7 +33,7 @@ class ConversationController extends Controller
             ->orderByDesc('updated_at')->orderByDesc('id')->limit(300)->get();
 
         return [
-            'conversations' => $list,
+            'conversations' => $this->together($list),
             'counts' => [
                 'all' => MessengerConversation::count(),
                 'needs_human' => MessengerConversation::where('needs_human', true)->count(),
@@ -47,6 +48,60 @@ class ConversationController extends Controller
     public function show(MessengerConversation $conversation)
     {
         return $this->full($conversation);
+    }
+
+    /**
+     * Keeps one customer's chats next to each other, whatever they wrote on (Messenger, text
+     * messages). Two chats are the same customer's when they hang on the same application or carry
+     * the same mobile number. The customer's chats sit where their newest one belongs, newest first,
+     * and each carries `customer_group`, the same number for all of them (null for a chat on its own).
+     * Test chats always stay on their own.
+     */
+    private function together(Collection $list): Collection
+    {
+        $chats = $list->values();
+        $groupOfKey = [];
+        $members = [];
+        foreach ($chats as $position => $chat) {
+            $keys = $this->customerKeys($chat);
+            $found = array_values(array_unique(array_intersect_key($groupOfKey, array_flip($keys))));
+            $group = $found[0] ?? $position;
+            // This chat ties two groups together (one by its application, one by its number): they become one.
+            foreach (array_slice($found, 1) as $other) {
+                $members[$group] = array_merge($members[$group], $members[$other]);
+                unset($members[$other]);
+                $groupOfKey = array_map(fn ($g) => $g === $other ? $group : $g, $groupOfKey);
+            }
+            $members[$group][] = $position;
+            foreach ($keys as $key) {
+                $groupOfKey[$key] = $group;
+            }
+        }
+
+        // The list came newest first, so a group's smallest position is its newest chat.
+        $ordered = collect($members)->map(fn (array $positions) => collect($positions)->sort()->values())->sortBy(fn ($positions) => $positions[0]);
+        $number = 0;
+
+        return $ordered->flatMap(function ($positions) use ($chats, &$number) {
+            $shared = $positions->count() > 1 ? ++$number : null;
+
+            return $positions->map(fn (int $position) => $chats[$position]->setAttribute('customer_group', $shared));
+        })->values();
+    }
+
+    /** What ties a chat to a customer: its application, and the last ten digits of its mobile number. */
+    private function customerKeys(MessengerConversation $chat): array
+    {
+        if ($chat->channel === 'test') {
+            return [];
+        }
+        $keys = $chat->store_application_id ? ["application:{$chat->store_application_id}"] : [];
+        $digits = preg_replace('/\D/', '', (string) ($chat->channel === 'sms' ? $chat->external_id : ($chat->details['phone'] ?? '')));
+        if (strlen($digits) >= 10) {
+            $keys[] = 'phone:'.substr($digits, -10);
+        }
+
+        return $keys;
     }
 
     /** Starts a test chat: you play the customer (and the staff member) to try the bot. */

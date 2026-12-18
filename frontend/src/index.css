@@ -368,6 +368,9 @@ label.inline select, label.inline input { width: auto; color: var(--text); }
 .conv-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; padding: 12px 16px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); line-height: 2; }
 .conv-wait input { width: 76px; margin: 0 6px; padding: 4px 8px; text-align: center; }
 .conv-last { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One customer's chats (Messenger and text messages) are listed together: a bar on the left ties them, and no line runs between them. */
+.table tr.conv-same > td:first-child { box-shadow: inset 4px 0 0 var(--blue); }
+.table tr.conv-same:not(.conv-same-last) > td { border-bottom-color: transparent; }
 .conv-flags { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .conv-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 .conv-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; }

@@ -24,6 +24,14 @@ function day(value) {
 }
 
 /** Every chat the bot handles, and a test chat to try it without Messenger. */
+// One customer's chats (Messenger and text messages) arrive next to each other, with the same `customer_group`.
+const sameCustomer = (c, other) => c.customer_group != null && other?.customer_group === c.customer_group;
+
+function rowClass(c, after) {
+  if (c.customer_group == null) return 'clickable';
+  return `clickable conv-same${sameCustomer(c, after) ? '' : ' conv-same-last'}`;
+}
+
 export default function Conversations() {
   const [filter, setFilter] = useState('');
   const params = qs({ filter });
@@ -75,11 +83,11 @@ export default function Conversations() {
           <table className="table">
             <thead><tr><th>Customer</th><th>Last message</th><th>Status</th><th aria-label="Actions" /></tr></thead>
             <tbody>
-              {data.conversations.map((c) => (
-                <tr key={c.id} className="clickable" onClick={() => setOpenId(c.id)}>
+              {data.conversations.map((c, i) => (
+                <tr key={c.id} className={rowClass(c, data.conversations[i + 1])} onClick={() => setOpenId(c.id)}>
                   <td>
                     <strong>{c.details?.store_name || c.customer_name || `Chat #${c.id}`}</strong>
-                    <div className="muted small"><ChannelBadge channel={c.channel} />{CUSTOMER_TYPE[c.customer_type] ? ` · ${CUSTOMER_TYPE[c.customer_type]}` : ''} · {when(c.updated_at)}</div>
+                    <div className="muted small">{sameCustomer(c, data.conversations[i - 1]) && 'Same customer · '}<ChannelBadge channel={c.channel} />{CUSTOMER_TYPE[c.customer_type] ? ` · ${CUSTOMER_TYPE[c.customer_type]}` : ''} · {when(c.updated_at)}</div>
                   </td>
                   <td className="conv-last">
                     {c.last_sender && <span className="muted small">{SENDER[c.last_sender]}: </span>}

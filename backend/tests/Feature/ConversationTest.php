@@ -327,4 +327,48 @@ class ConversationTest extends TestCase
         $this->postJson("/api/conversations/{$real->id}/staff-message", ['text' => 'x'])->assertStatus(422);
         $this->assertSame($real->id, app(Conversations::class)->start('messenger', 'psid-1', 'Real Customer')->id);
     }
+
+    public function test_one_customers_chats_stay_together_in_the_list_whatever_they_wrote_on(): void
+    {
+        $this->signIn();
+        $service = app(Conversations::class);
+        $application = StoreApplication::create(['source' => 'messenger', 'status' => 'approved', 'store_name' => 'King Store', 'phone' => '0917 111 2222']);
+        $chat = function (string $channel, string $id, array $attributes, int $minutesAgo) use ($service) {
+            $chat = $service->start($channel, $id, 'Someone');
+            MessengerConversation::whereKey($chat->id)->update(['updated_at' => now()->subMinutes($minutesAgo)]);
+            $chat->forceFill($attributes)->saveQuietly(['timestamps' => false]);
+            MessengerConversation::whereKey($chat->id)->update(['updated_at' => now()->subMinutes($minutesAgo)]);
+
+            return $chat->id;
+        };
+
+        // King Store wrote in Messenger an hour ago and by text just now; three other customers wrote in between.
+        $kingMessenger = $chat('manychat', 'sub-king', ['store_application_id' => $application->id, 'details' => ['store_name' => 'King Store', 'phone' => '09171112222']], 60);
+        $anne = $chat('manychat', 'sub-anne', ['details' => ['store_name' => 'Anne Store', 'phone' => '0918-333-4444']], 50);
+        $noNumber = $chat('manychat', 'sub-new', [], 40);
+        // Anne's number texts too, with no application on it: the number alone ties the two chats.
+        $anneText = $chat('sms', '+639183334444', [], 30);
+        $other = $chat('manychat', 'sub-other', ['details' => ['phone' => '09170000009']], 20);
+        $kingText = $chat('sms', '+639171112222', ['store_application_id' => $application->id], 10);
+        // A test chat with King Store's own number is not a customer: it stays where its time puts it.
+        $test = $chat('test', 'x', ['details' => ['store_name' => 'King Store', 'phone' => '09171112222']], 5);
+
+        $list = $this->getJson('/api/conversations')->assertOk()->json('conversations');
+        $this->assertSame([$test, $kingText, $kingMessenger, $other, $anneText, $anne, $noNumber], array_column($list, 'id'));
+        $this->assertSame([null, 1, 1, null, 2, 2, null], array_column($list, 'customer_group'));
+
+        // Under a filter the customer's chats that are listed still sit together.
+        MessengerConversation::whereKey([$kingMessenger, $kingText, $other])->update(['needs_human' => true, 'updated_at' => now()->subMinutes(3)]);
+        MessengerConversation::whereKey($other)->update(['updated_at' => now()->subMinutes(2)]);
+        MessengerConversation::whereKey($kingMessenger)->update(['updated_at' => now()->subMinute()]);
+        $list = $this->getJson('/api/conversations?filter=needs_human')->assertOk()->json('conversations');
+        $this->assertSame([$kingMessenger, $kingText, $other], array_column($list, 'id'));
+        $this->assertSame([1, 1, null], array_column($list, 'customer_group'));
+
+        // A chat that ties two groups (one by its application, one by its number) makes them one customer.
+        MessengerConversation::whereKey($anneText)->update(['store_application_id' => $application->id, 'updated_at' => now()->subHours(3)]);
+        $list = collect($this->getJson('/api/conversations')->assertOk()->json('conversations'));
+        $this->assertSame([$kingMessenger, $kingText, $anne, $anneText], $list->where('customer_group', 1)->pluck('id')->all());
+        $this->assertSame([$kingMessenger, $kingText, $anne, $anneText], $list->pluck('id')->slice($list->search(fn ($c) => $c['id'] === $kingMessenger), 4)->values()->all());
+    }
 }
