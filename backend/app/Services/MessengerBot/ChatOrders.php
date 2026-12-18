@@ -27,6 +27,9 @@ class ChatOrders
     /** The first line of the order summary the customer gets; the chat history given to the bot leaves those out. */
     public const SUMMARY_TITLE = '📋 ORDER SUMMARY';
 
+    /** The first words of the short order summary that goes out by text message. */
+    public const SMS_SUMMARY_TITLE = 'LongLife ORDER';
+
     /** How the customer reads where the order is, on the order summary. A cancelled order has no summary. */
     public const SUMMARY_STATUSES = [
         'new' => 'For confirmation ng LongLife team', 'confirmed' => 'Confirmed na ng LongLife team',
@@ -143,7 +146,11 @@ class ChatOrders
         }
         $storeId = $conversation->application?->store_id;
         $new = WebOrder::create($order + [
-            'source' => $conversation->channel === 'test' ? 'test_chat' : 'messenger',
+            'source' => match ($conversation->channel) {
+                'test' => 'test_chat',
+                'sms' => 'sms',
+                default => 'messenger',
+            },
             'messenger_conversation_id' => $conversation->id,
             'store_id' => $storeId,
         ]);
@@ -222,6 +229,24 @@ class ChatOrders
             'Status: '.self::summaryStatus($order),
             $line,
             'Paki-check po kung tama ang lahat. Kung may babaguhin, i-message lang po kami dito. Salamat po! ☕',
+        ]);
+    }
+
+    /**
+     * The same order for a text message: a few plain lines, no peso sign or symbols (those turn a
+     * text into the costly kind), and still every number from the saved order.
+     */
+    public function smsSummary(WebOrder $order, bool $changed = false): string
+    {
+        $item = $order->items[0];
+
+        return implode("\n", [
+            self::SMS_SUMMARY_TITLE." {$order->order_number}".($changed ? ' (UPDATED)' : ''),
+            "{$item['quantity']} packs {$item['name']}, P".number_format((float) $order->total).', '.($order->payment_method === 'cod' ? 'COD' : (self::PAYMENTS[$order->payment_method] ?? $order->payment_method)).', free shipping',
+            "Para kay: {$order->customer_name}, {$order->phone}",
+            "Ipapadala sa: {$order->address}",
+            'Status: '.self::summaryStatus($order),
+            'Reply lang po kung may babaguhin. Salamat po!',
         ]);
     }
 

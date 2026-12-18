@@ -10,7 +10,7 @@ import { WEB_ORDER_STATUS } from './WebOrders.jsx';
 
 const FILTERS = [['', 'All', 'all'], ['needs_human', 'Needs a person', 'needs_human'], ['paused', 'Bot paused', 'paused']];
 const SENDER = { customer: 'Customer', bot: 'Bot', staff: 'Staff' };
-const CHANNEL = { test: 'Test chat', messenger: 'Messenger', manychat: 'Messenger' };
+const CHANNEL = { test: 'Test chat', messenger: 'Messenger', manychat: 'Messenger', sms: 'Text (SMS)' };
 // Who the customer said they are, from the three buttons the bot sends first.
 const CUSTOMER_TYPE = { sari_sari: 'Sari-sari store owner', grocery: 'Grocery store owner', agent: 'Distributor agent' };
 const CHOICES = [['sari_sari', 'Sarisari Store Owner'], ['grocery', 'Grocery Store Owner'], ['agent', 'Distributor Agent']];
@@ -248,7 +248,8 @@ function Chat({ id, onClose }) {
 
   if (!c) return <Modal title="Conversation" onClose={onClose} wide><Loading error={error ? new Error(error) : null} loading={!error} /></Modal>;
   const test = c.channel === 'test';
-  const real = c.channel === 'manychat';
+  const sms = c.channel === 'sms';
+  const real = c.channel === 'manychat' || sms;
 
   return (
     <Modal title={c.details?.store_name || c.customer_name || `Chat #${c.id}`} onClose={onClose} wide>
@@ -279,7 +280,9 @@ function Chat({ id, onClose }) {
         </div>
       )}
       <div className="conv-note muted small">
-        Kind of customer: {CUSTOMER_TYPE[c.customer_type] ? <strong>{CUSTOMER_TYPE[c.customer_type]}</strong> : 'not known yet (the customer has not tapped one of the three buttons)'}
+        {sms
+          ? <>Text messages (SMS) with the mobile number <strong>{c.mobile || 'not known'}</strong>.</>
+          : <>Kind of customer: {CUSTOMER_TYPE[c.customer_type] ? <strong>{CUSTOMER_TYPE[c.customer_type]}</strong> : 'not known yet (the customer has not tapped one of the three buttons)'}</>}
       </div>
       {c.details && Object.keys(c.details).length > 0 && (
         <div className="conv-note muted small">
@@ -354,13 +357,14 @@ function Chat({ id, onClose }) {
       ) : real ? (
         <form className="conv-composer" onSubmit={send}>
           <p className="muted small conv-readonly">
-            Reply here and the customer gets it in Messenger. The bot then waits for you before it answers their next message.
-            Replies typed in Meta Business Suite also reach the customer, but the bot cannot see them, so pause the bot here first.
+            {sms
+              ? 'Reply here and the customer gets it as a text message from your phone’s SIM. Plain letters only: no emoji, no links. The bot then waits for you before it answers their next text.'
+              : 'Reply here and the customer gets it in Messenger. The bot then waits for you before it answers their next message. Replies typed in Meta Business Suite also reach the customer, but the bot cannot see them, so pause the bot here first.'}
           </p>
           <div className="composer">
             <textarea
               rows={2}
-              maxLength={2000}
+              maxLength={sms ? 600 : 2000}
               value={text}
               placeholder="Reply to the customer as a staff member…"
               onChange={(e) => setText(e.target.value)}

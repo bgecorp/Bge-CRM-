@@ -57,6 +57,24 @@ class CrmSettings
         'messenger_order_min_packs' => 12,
         // The ways to pay the bot may offer and save (keys of ChatOrders::PAYMENTS).
         'messenger_order_payments' => ['cod'],
+        // Text messages (SMS), sent from the phone connected in Settings > Text messages (SMS).
+        // A text right after a store's application comes in. {store} and {name} as above.
+        'sms_received_on' => true,
+        'sms_received_message' => 'Hi po {name}! LongLife Corn Coffee ito. Natanggap na namin ang application ng {store}. Ire-review namin sa loob ng isang araw. Reply lang po dito kung may tanong.',
+        // A text when the application is approved (by a person or by the AI check).
+        'sms_approved_on' => true,
+        'sms_approved_message' => "Good news po! Approved na ang {store} para sa free packs ng LongLife Corn Coffee. Ihahanda na namin at ipapadala sa address n'yo. Reply lang po dito kung may tanong. Salamat po!",
+        // Follow-up texts the AI writes to an approved store that has not ordered yet. Off until the owner switches it on.
+        'sms_follow_ups' => false,
+        // Days after the approval, one number per follow-up.
+        'sms_follow_up_days' => '6, 10, 15',
+        // No automatic texts between these hours (Manila time, 0-23). An answer to a customer's own text goes out at any hour.
+        'sms_quiet_from' => 20,
+        'sms_quiet_to' => 8,
+        // Texts from a number that is not on an application or a customer: off = saved for the team, the bot does not answer.
+        'sms_answer_unknown' => false,
+        // No more automatic texts than this in one day (Manila time), so the SIM never looks like a spammer.
+        'sms_daily_limit' => 200,
     ];
 
     public const RULES = [
@@ -83,6 +101,18 @@ class CrmSettings
         'messenger_order_pack_price' => ['integer', 'min:1', 'max:10000'],
         'messenger_order_min_packs' => ['integer', 'min:1', 'max:1000'],
         'messenger_order_payments' => ['array', 'min:1', 'in:cod,gcash,qrph,card,shopeepay,spaylater'],
+        'sms_received_on' => ['boolean'],
+        // Three parts of a plain text at most, before the names go in.
+        'sms_received_message' => ['string', 'min:10', 'max:400'],
+        'sms_approved_on' => ['boolean'],
+        'sms_approved_message' => ['string', 'min:10', 'max:400'],
+        'sms_follow_ups' => ['boolean'],
+        // Up to six follow-ups, each 1 to 90 days after the approval, separated by commas.
+        'sms_follow_up_days' => ['string', 'max:40', 'regex:/^\s*(?:[1-9]|[1-8]\d|90)(?:\s*,\s*(?:[1-9]|[1-8]\d|90)){0,5}\s*$/'],
+        'sms_quiet_from' => ['integer', 'min:0', 'max:23'],
+        'sms_quiet_to' => ['integer', 'min:0', 'max:23'],
+        'sms_answer_unknown' => ['boolean'],
+        'sms_daily_limit' => ['integer', 'min:1', 'max:2000'],
     ];
 
     private ?array $cache = null;

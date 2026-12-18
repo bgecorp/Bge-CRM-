@@ -10,6 +10,8 @@ use App\Models\StoreApplication;
 use App\Models\WebOrder;
 use App\Services\Assistant\ClaudeClient;
 use App\Services\CrmSettings;
+use App\Services\Sms\SmsSettings;
+use App\Services\Sms\SmsTexts;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -23,8 +25,9 @@ use Throwable;
  * the bot. When a staff member is in the chat, the bot gives them a short head start
  * (Settings: messenger_staff_wait_seconds) and answers itself if they have not replied.
  *
- * This class does not know how messages travel. A channel (the test chat now, Messenger
- * later) calls customerMessage() and staffMessage(), and deliver() hands replies back.
+ * This class does not know how messages travel. A channel (the test chat, Messenger through
+ * ManyChat, text messages through the phone) calls customerMessage() and staffMessage(), and
+ * deliver() hands replies back.
  */
 class Conversations
 {
@@ -60,7 +63,7 @@ class Conversations
     /** Set by the stop_follow_ups tool while a reply is being written. */
     private bool $followUpsStopped = false;
 
-    public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings, private ManyChatSettings $manychat) {}
+    public function __construct(private BotInstructions $instructions, private StoreApplications $applications, private CrmSettings $settings, private ManyChatSettings $manychat, private SmsSettings $sms) {}
 
     public function start(string $channel, ?string $externalId, ?string $name): MessengerConversation
     {
@@ -119,13 +122,16 @@ class Conversations
     /** Test chats are always answered. Real chats only while the owner has the bot switched on. */
     private function botAnswers(MessengerConversation $conversation): bool
     {
-        return $conversation->channel === 'test' || ($conversation->channel === 'manychat' && $this->manychat->enabled());
+        return $conversation->channel === 'test' || ($conversation->channel === 'manychat' && $this->manychat->enabled())
+            || ($conversation->channel === 'sms' && $this->sms->enabled());
     }
 
     private function overDailyLimit(MessengerConversation $conversation): bool
     {
+        $limit = $conversation->channel === 'sms' ? config('sms.max_bot_replies_per_day') : config('messenger_bot.manychat.max_bot_replies_per_day');
+
         return $conversation->channel !== 'test'
-            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>', now()->subDay())->count() >= config('messenger_bot.manychat.max_bot_replies_per_day');
+            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>', now()->subDay())->count() >= $limit;
     }
 
     /**
@@ -136,6 +142,14 @@ class Conversations
     {
         if ($conversation->channel === 'manychat') {
             $this->manyChatClient()->sendText((string) $conversation->external_id, $text);
+        }
+        if ($conversation->channel === 'sms') {
+            // What goes out is what is kept: a text carries plain characters only.
+            $text = SmsTexts::plain($text);
+            if ($text === '') {
+                throw new RuntimeException('A text message cannot carry this (only plain letters, numbers and punctuation).');
+            }
+            $this->sendSms($conversation, $text);
         }
 
         return $this->staffMessage($conversation, $text);
@@ -178,7 +192,15 @@ class Conversations
             return false;
         }
         if ($this->overDailyLimit($conversation)) {
-            $conversation->update(['answer_due_at' => null, 'needs_human' => true, 'human_reason' => 'The bot has answered this customer very many times today, so it stopped. Please take over this chat.']);
+            $sms = $conversation->channel === 'sms';
+            $conversation->update([
+                'answer_due_at' => null, 'needs_human' => true,
+                // A text chat stays paused: a machine on the other end (an automatic reply) would otherwise start again tomorrow.
+                'bot_paused' => $sms ? true : $conversation->bot_paused,
+                'human_reason' => $sms
+                    ? 'The bot sent this number very many texts in one day, so it is paused in this chat (the other end may be an automatic reply). Resume the bot here if this is a real customer.'
+                    : 'The bot has answered this customer very many times today, so it stopped. Please take over this chat.',
+            ]);
 
             return false;
         }
@@ -199,7 +221,7 @@ class Conversations
         $this->orderSummary = null;
         $this->followUpsStopped = false;
         try {
-            $reply = self::withoutCompanyName($this->reply($conversation, $offerForm));
+            $reply = $this->forChannel($conversation, self::withoutCompanyName($this->reply($conversation, $offerForm)));
         } catch (RuntimeException $e) {
             Log::warning('Messenger bot could not reply', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
             $error = mb_substr($e->getMessage(), 0, 500);
@@ -211,7 +233,7 @@ class Conversations
 
                 return false;
             }
-            $reply = config('messenger_bot.conversation.fallback_reply');
+            $reply = $this->forChannel($conversation, config('messenger_bot.conversation.fallback_reply'));
         }
 
         // The standard holding message never carries the form or pictures.
@@ -271,7 +293,7 @@ class Conversations
         $count = 0;
         // A few at a time: customers waiting for an answer come first, and this runs again within seconds.
         $ids = MessengerConversation::whereNotNull('follow_up_due_at')->where('follow_up_due_at', '<=', now())
-            ->whereNull('answer_due_at')->orderBy('follow_up_due_at')->limit(3)->pluck('id');
+            ->where('channel', '!=', 'sms')->whereNull('answer_due_at')->orderBy('follow_up_due_at')->limit(3)->pluck('id');
         foreach ($ids as $id) {
             $count += $this->followUp(MessengerConversation::find($id)) ? 1 : 0;
         }
@@ -425,7 +447,7 @@ class Conversations
         foreach ($pending as $application) {
             $this->applications->check($application, $this->client());
             // Real Messenger chats only: an approval in a test chat would make a customer out of a test.
-            $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
+            $conversation = MessengerConversation::where('store_application_id', $application->id)->where('channel', '!=', 'sms')->first();
             if ($conversation?->channel === 'manychat' && $this->applications->autoApprove($application)) {
                 // Nobody on the team approved it, so the chat tells them what is left to do.
                 $this->noteForTeam($conversation, $application->approved_message === 'waiting'
@@ -447,7 +469,7 @@ class Conversations
     {
         $sent = 0;
         foreach (StoreApplication::where('status', 'approved')->where('approved_message', 'waiting')->limit($limit)->get() as $application) {
-            $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
+            $conversation = MessengerConversation::where('store_application_id', $application->id)->where('channel', '!=', 'sms')->first();
             if ($conversation === null || $conversation->channel !== 'manychat') {
                 $application->update(['approved_message' => 'skipped']);
 
@@ -725,6 +747,9 @@ class Conversations
         if ($conversation->channel === 'test') {
             return true;
         }
+        if ($conversation->channel === 'sms') {
+            return $this->deliverSms($conversation, $text, $followUp, $orderSummary);
+        }
         if ($conversation->channel !== 'manychat') {
             Log::info('Messenger reply not delivered: no connection for this channel', ['conversation' => $conversation->id, 'channel' => $conversation->channel]);
 
@@ -793,6 +818,183 @@ class Conversations
         }
     }
 
+    /**
+     * A reply as a text message: the words, then the short order summary when there is one.
+     * No pictures and no buttons: a text cannot carry them, and the bot is told so.
+     */
+    private function deliverSms(MessengerConversation $conversation, string $text, bool $automatic, ?array $orderSummary): bool
+    {
+        try {
+            $this->sendSms($conversation, $text, $automatic);
+            if ($orderSummary !== null) {
+                $this->sendSms($conversation, $orderSummary['text'], $automatic);
+            }
+        } catch (RuntimeException $e) {
+            Log::warning('The text message could not be handed to the phone', ['conversation' => $conversation->id, 'error' => $e->getMessage(), 'automatic' => $automatic]);
+            if ($automatic) {
+                // Nobody is waiting for a text the system sends on its own: no person is called.
+                $conversation->update(['bot_error' => mb_substr('A text message could not be sent. '.$e->getMessage(), 0, 500)]);
+
+                return false;
+            }
+            $conversation->update([
+                'bot_error' => mb_substr($e->getMessage(), 0, 500),
+                'needs_human' => true,
+                'human_reason' => 'The bot\'s reply could not be sent as a text, so the customer has not received it. Please check the phone, then reply to them yourself.',
+            ]);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function sendSms(MessengerConversation $conversation, string $text, bool $automatic = false): void
+    {
+        // The owner's switch covers every text, a staff member's reply included.
+        if (! $this->sms->enabled()) {
+            throw new RuntimeException('Text messages are switched off (Settings > Text messages (SMS)).');
+        }
+        $this->smsClient()->send((string) $conversation->external_id, $text, [
+            'device_id' => $this->sms->deviceId(),
+            'ttl' => $automatic ? $this->automaticSmsTtl() : (int) config('sms.gateway.reply_ttl'),
+            // An answer to a waiting customer leaves the phone before the texts the system sends on its own.
+            'priority' => $automatic ? 0 : 10,
+        ]);
+    }
+
+    private function smsClient(): object
+    {
+        return $this->sms->client();
+    }
+
+    /**
+     * How long a text the system sends on its own may wait for the phone, in seconds. A phone that
+     * was offline must not send it once the quiet hours have begun: it is dropped instead.
+     */
+    private function automaticSmsTtl(): int
+    {
+        $ttl = (int) config('sms.gateway.automatic_ttl');
+        $from = (int) $this->settings->get('sms_quiet_from');
+        if ($from === (int) $this->settings->get('sms_quiet_to')) {
+            return $ttl; // No quiet hours.
+        }
+        $now = now(config('sms.timezone'));
+        $quiet = $now->copy()->setTime($from, 0);
+        if ($quiet->lte($now)) {
+            $quiet->addDay();
+        }
+
+        return max(5, min($ttl, (int) $now->diffInSeconds($quiet)));
+    }
+
+    /**
+     * The customer texted the usual word for "no more texts" (STOP). It is kept, the texts the
+     * system sends on its own end for this number, and one short line confirms it. The bot is
+     * not asked. The customer is still answered whenever they text something else.
+     */
+    public function stopped(MessengerConversation $conversation, string $text, ?string $externalId = null): void
+    {
+        if ($externalId !== null && MessengerMessage::where('external_id', $externalId)->exists()) {
+            return;
+        }
+        $this->store($conversation, 'customer', $text, null, $externalId);
+        $already = $conversation->follow_ups_stopped;
+        $conversation->update(['last_customer_at' => now(), 'follow_ups_stopped' => true, 'follow_up_due_at' => null, 'answer_due_at' => null]);
+        // A number the CRM does not know gets nothing back: it may be anybody, or a machine.
+        if (! $already && $this->botAnswers($conversation) && empty($conversation->details['sms_unknown'])) {
+            $this->announce($conversation, config('sms.stop_reply'));
+        }
+    }
+
+    /** A reply the way its channel can carry it. A text message holds plain characters only. */
+    private function forChannel(MessengerConversation $conversation, string $text): string
+    {
+        if ($conversation->channel !== 'sms') {
+            return $text;
+        }
+        $plain = SmsTexts::plain($text);
+        if ($plain === '') {
+            throw new RuntimeException('The reply had nothing a text message can carry.');
+        }
+
+        return $plain;
+    }
+
+    /**
+     * A message the system sends on its own, in the owner's ready wording (not an answer the bot
+     * wrote): it is kept in the chat and handed to the channel. True when it went out.
+     */
+    public function announce(MessengerConversation $conversation, string $text, bool $followUp = false): bool
+    {
+        $text = $this->forChannel($conversation, self::withoutCompanyName($text));
+        $message = $this->store($conversation, 'bot', $text);
+        if ($followUp) {
+            $message->update(['follow_up' => true]);
+        }
+        if (! $this->deliver($conversation, $text, null, [], true)) {
+            // It never left, so it is not kept in the chat as if it had.
+            $message->delete();
+
+            return false;
+        }
+        $conversation->update(['last_bot_at' => now()]);
+
+        return true;
+    }
+
+    /**
+     * The bot writes one message on the system's cue (nobody wrote; the note says what the message
+     * is for) and it is sent. True when it went out, false when the bot decided nothing should go
+     * (the customer wants no more messages) or the customer wrote meanwhile, null when it could not
+     * be written or the chat is busy, so the caller may try again later.
+     */
+    public function writeOnCue(MessengerConversation $conversation, string $note): ?bool
+    {
+        if ($conversation->bot_paused || $conversation->answer_due_at !== null || ! $this->botAnswers($conversation) || $this->overDailyLimit($conversation)) {
+            return null;
+        }
+        $claimed = MessengerConversation::whereKey($conversation->id)
+            ->where(fn ($q) => $q->whereNull('answering_at')->orWhere('answering_at', '<', now()->subMinutes(3)))
+            ->update(['answering_at' => now()]);
+        if (! $claimed) {
+            return null;
+        }
+
+        $lastSeen = (int) $conversation->messages()->max('id');
+        $this->formAsked = false;
+        $this->picturesAsked = [];
+        $this->orderSummary = null;
+        $this->followUpsStopped = false;
+        try {
+            $reply = $this->forChannel($conversation, self::withoutCompanyName($this->reply($conversation, false, $note)));
+        } catch (RuntimeException $e) {
+            Log::warning('The bot could not write a message on cue', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+            $conversation->update(['answering_at' => null]);
+
+            return null;
+        }
+
+        $conversation->refresh();
+        $wrote = $conversation->messages()->where('sender', '!=', 'bot')->where('id', '>', $lastSeen)->exists();
+        if ($wrote || $this->followUpsStopped) {
+            $conversation->update(['answering_at' => null]);
+
+            return false;
+        }
+
+        $this->record($conversation, $reply, false, false, true);
+        $conversation->update(['last_bot_at' => now(), 'answering_at' => null]);
+
+        $went = $this->deliver($conversation, $reply, null, [], true, $this->orderSummary);
+        if (! $went && $conversation->channel === 'sms') {
+            // The phone did not take it: it is not kept in the chat as if it had gone out.
+            $conversation->messages()->where('sender', 'bot')->where('id', '>', $lastSeen)->delete();
+        }
+
+        return $went;
+    }
+
     private function manyChatClient(): object
     {
         // Tests bind a fake sender here.
@@ -835,12 +1037,12 @@ class Conversations
         $client = $this->client();
         $cfg = config('messenger_bot.conversation');
         $messages = $this->history($conversation, $note === null);
-        if ($messages === []) {
+        if ($messages === [] && $note === null) {
             throw new RuntimeException('There is no customer message to answer.');
         }
         if ($note !== null) {
             // A follow-up: nobody wrote, so the note stands where a customer message would.
-            if (end($messages)['role'] === 'user') {
+            if ($messages !== [] && end($messages)['role'] === 'user') {
                 $messages[count($messages) - 1]['content'][] = ['type' => 'text', 'text' => $note];
             } else {
                 $messages[] = ['role' => 'user', 'content' => [['type' => 'text', 'text' => $note]]];
@@ -853,9 +1055,18 @@ class Conversations
         // as a note after the tool's result instead.
         // The owner's pictures are read once: the list in the instructions and the tool must agree.
         $library = BotPicture::orderBy('id')->get();
-        $tools = self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'), app(ChatOrders::class)->openFor($conversation), array_keys(app(ChatOrders::class)->payments()));
-        $system = BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
-        $state = BotPrompt::state($conversation, $formAttached || $this->formAsked);
+        $sms = $conversation->channel === 'sms';
+        $orders = app(ChatOrders::class)->openFor($conversation);
+        $payments = array_keys(app(ChatOrders::class)->payments());
+        // A text message carries no pictures, no buttons and no form, and its follow-ups can always be stopped.
+        $tools = $sms
+            ? array_values(array_filter(self::tools(false, true, $orders, $payments), fn (array $t) => ! in_array($t['name'], ['submit_application', 'send_form', 'send_pictures'], true)))
+            : self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'), $orders, $payments);
+        $system = $sms
+            ? BotPrompt::sms($this->instructions->current(), $conversation->refresh(), $this->manychat->status()['page_name'] ?? null)
+            : BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
+        $stateOf = fn (MessengerConversation $c) => $sms ? BotPrompt::smsState($c) : BotPrompt::state($c, $formAttached || $this->formAsked);
+        $state = $stateOf($conversation);
 
         for ($step = 0; $step < $cfg['max_steps']; $step++) {
             $result = $client->send($system, $tools, $messages, $options);
@@ -886,7 +1097,7 @@ class Conversations
 
                 return ['type' => 'tool_result', 'tool_use_id' => $call['id'], 'content' => $text, 'is_error' => $isError];
             }, $calls);
-            $now = BotPrompt::state($conversation->refresh(), $formAttached || $this->formAsked);
+            $now = $stateOf($conversation->refresh());
             if ($now !== $state) {
                 $state = $now;
                 $results[] = ['type' => 'text', 'text' => "[Note from the system, not from the customer. The tools above changed what is saved. Saved for this customer now, in place of the list in your instructions:]\n{$now}"];
@@ -912,12 +1123,16 @@ class Conversations
             if ($row->sender !== 'customer' && $row->image_label !== null) {
                 continue; // One of the owner's pictures the bot sent. The saved lines list those ("Pictures already sent").
             }
-            if ($row->sender === 'bot' && str_starts_with((string) $row->text, ChatOrders::SUMMARY_TITLE)) {
+            if ($row->sender === 'bot' && (str_starts_with((string) $row->text, ChatOrders::SUMMARY_TITLE) || str_starts_with((string) $row->text, ChatOrders::SMS_SUMMARY_TITLE))) {
                 continue; // The system wrote it, not the bot. The saved lines list the order ("Orders from this chat").
             }
             $role = $row->sender === 'customer' ? 'user' : 'assistant';
             if ($out === [] && $role === 'assistant') {
-                continue; // The API needs the first message to be the customer's.
+                if ($conversation->channel !== 'sms') {
+                    continue; // The API needs the first message to be the customer's.
+                }
+                // A text chat usually starts with a text from us. The bot must know what the customer is answering.
+                $out[] = ['role' => 'user', 'content' => [['type' => 'text', 'text' => '[Note from the system, not from the customer. The text message(s) below were sent to this customer before they wrote anything.]']]];
             }
             $blocks = [];
             if ($row->image_path !== null) {
@@ -1020,7 +1235,7 @@ class Conversations
     private function toolPlaceOrder(MessengerConversation $conversation, array $input): string
     {
         [$order, $changed] = app(ChatOrders::class)->place($conversation, $input);
-        $this->orderSummary = ['text' => app(ChatOrders::class)->summary($order, $changed), 'order' => $order, 'changed' => $changed];
+        $this->orderSummary = ['text' => $this->summaryText($conversation, $order, $changed), 'order' => $order, 'changed' => $changed];
         $packs = $order->items[0]['quantity'];
         $payment = ChatOrders::PAYMENTS[$order->payment_method];
 
@@ -1046,10 +1261,19 @@ class Conversations
         $order = app(ChatOrders::class)->toShowAgain($conversation, $number !== '' ? $number : null);
         // An order saved or changed in this same reply already has its summary on the way.
         if ($this->orderSummary === null || ! $this->orderSummary['order']->is($order)) {
-            $this->orderSummary = ['text' => app(ChatOrders::class)->summary($order), 'order' => $order, 'changed' => false];
+            $this->orderSummary = ['text' => $this->summaryText($conversation, $order, false), 'order' => $order, 'changed' => false];
         }
 
         return "The summary of order {$order->order_number} is sent right under your reply. Do not repeat its details or write a summary yourself: in one short sentence, say it is below.";
+    }
+
+    /** The order summary the way this chat can carry it: the full page in Messenger, a few plain lines in a text. */
+    private function summaryText(MessengerConversation $conversation, WebOrder $order, bool $changed): string
+    {
+        // A name or an address the customer typed may hold an emoji or a curly quote: a text carries plain characters only.
+        return $conversation->channel === 'sms'
+            ? SmsTexts::plain(app(ChatOrders::class)->smsSummary($order, $changed), 900)
+            : app(ChatOrders::class)->summary($order, $changed);
     }
 
     /** Flags the chat "Needs a person" with this note. Notes the team has not handled yet are kept. */

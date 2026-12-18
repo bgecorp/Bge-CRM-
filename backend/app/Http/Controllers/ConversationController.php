@@ -8,6 +8,7 @@ use App\Models\WebOrder;
 use App\Services\CrmSettings;
 use App\Services\MessengerBot\Conversations;
 use App\Services\MessengerBot\ManyChatSettings;
+use App\Services\Sms\SmsTexts;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -91,9 +92,13 @@ class ConversationController extends Controller
      */
     public function staffMessage(Request $request, MessengerConversation $conversation)
     {
-        abort_unless(in_array($conversation->channel, ['test', 'manychat'], true), 422, 'Replies cannot be sent to this chat from here.');
-        // Messenger refuses longer messages, and a staff reply should arrive as one message.
-        $data = $request->validate(['text' => ['required', 'string', 'max:'.($conversation->channel === 'test' ? 4000 : 2000)]]);
+        abort_unless(in_array($conversation->channel, ['test', 'manychat', 'sms'], true), 422, 'Replies cannot be sent to this chat from here.');
+        // Messenger refuses longer messages, and a staff reply should arrive as one message. A text message is shorter still.
+        $data = $request->validate(['text' => ['required', 'string', 'max:'.match ($conversation->channel) {
+            'test' => 4000,
+            'sms' => (int) config('sms.max_chars'),
+            default => 2000,
+        }]]);
         try {
             $this->conversations->staffReply($conversation, $data['text']);
         } catch (RuntimeException $e) {
@@ -165,6 +170,8 @@ class ConversationController extends Controller
 
         return array_merge($conversation->toArray(), [
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
+            // A text-message chat: the customer's mobile number, the way people write it (0917...).
+            'mobile' => $conversation->channel === 'sms' ? SmsTexts::local((string) $conversation->external_id) : null,
             // Opens the customer's form on this same site, so staff can see what the customer sees.
             'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token.($conversation->customer_type ? '?as='.$conversation->customer_type : '') : null,
             // Orders the bot took in this chat, newest first.

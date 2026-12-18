@@ -59,6 +59,68 @@ TXT;
         return self::build($instructions)."\n\n".$live;
     }
 
+    /**
+     * The prompt for a chat by text message (SMS) with a store that is already in the system: the
+     * same rules and the owner's same instructions, then what a text can and cannot carry.
+     */
+    public static function sms(array $instructions, MessengerConversation $conversation, ?string $pageName = null): string
+    {
+        $state = self::smsState($conversation);
+        $orders = self::orders($conversation);
+        $page = $pageName ? "the LongLife Facebook Page \"{$pageName}\"" : 'the LongLife Facebook Page';
+
+        $live = <<<TXT
+# This conversation
+
+This chat is by text message (SMS) on a mobile phone, not Messenger. Your reply is sent to the customer as a text, as it is, so write only what the customer should read. Wherever the lines above say Messenger, the chat or "here", for this customer that means these text messages.
+
+How to work:
+- Keep every text short: one or two short sentences, under 300 characters. A long text is cut into several and may arrive out of order.
+- Plain letters, numbers and simple punctuation only. No emoji, no peso sign (write P68 or 68 pesos), no bullets, no web links. The networks block texts that carry a link.
+- A text cannot carry a picture, a button or a form, and the customer cannot send you a picture here. When a picture is needed (of the store, of the business permit, of a damaged pack) or they want to fill in or correct the application form, ask them to message {$page} on Messenger and do it there.
+- The customer is usually a store owner who already sent an application; what is saved about them is below. Do not ask again for what is saved. If the number is not on any application, answer their question and invite them to message {$page} on Messenger to apply for the free packs.
+- The first text to this number may have come from us (the application was received, it was approved, or a follow-up). The customer is answering that. Stay consistent with it.
+- If they type a detail that is missing or wrong below (store name, their name, address), save it with save_details.
+- If they say they want no more texts, are not interested, or are annoyed, call stop_follow_ups and answer kindly in one short line. You still answer whenever they text.
+- ask_team leaves a note for the team in their own screen. The customer does not see it, and you keep answering. Call it when the customer asks for a person, when the team must do something you cannot (confirm an order, act on a complaint), and every time you tell them the team will confirm something or you do not have a detail about LongLife yet: the note is their question in one short sentence. One note for each question; none for a question already in "Notes already left for the team" below. Only when the customer asked for a person do you say a team member will text or call them.
+- Earlier texts in this chat may have been written by a human team member. Treat them as said by the company and stay consistent with them.
+{$orders}
+Saved for this customer so far:
+{$state}
+TXT;
+
+        return self::build($instructions)."\n\n".$live;
+    }
+
+    /** What is saved for the customer of a text-message chat, as the lines the bot reads. */
+    public static function smsState(MessengerConversation $conversation): string
+    {
+        $details = array_intersect_key(array_filter($conversation->details ?? []), array_flip(['store_name', 'owner_name', 'address']));
+        $saved = $details ? implode('; ', array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($details), $details)) : 'nothing yet';
+        $application = $conversation->application;
+        $status = match ($application?->status) {
+            null => 'this number is not on an application',
+            'new' => 'received, waiting for the team to review (within a day). Never say it is approved',
+            'approved' => 'approved. If they ask, confirm it and say the team sends their free packs to the address on their application. What is in the kit and how long delivery takes come only from the owner\'s instructions',
+            default => "decided by the team ({$application->status}). Do not tell the customer the result; the team will tell them",
+        };
+        $checkIn = '';
+        if ($application?->status === 'approved' && $application->store_id && app(TrialCheckIns::class)->dueFor($application->store_id)) {
+            $days = (int) ($application->reviewed_at ?? $application->created_at)->diffInDays(now());
+            $checkIn = "\n- Free-trial check-in: this store was approved {$days} days ago, so their free packs should have arrived and some should be sold. When it fits, ask how the free packs are selling, then invite them to order. Prices and terms come only from the owner's instructions. If it was already asked in this chat, do not ask again in every text.";
+        }
+        $placed = app(ChatOrders::class)->lines($conversation);
+        $orders = $placed->isEmpty() ? '' : "\n- Orders from this chat: ".$placed->implode(' | ');
+        $notes = $conversation->needs_human && $conversation->human_reason ? "\n- Notes already left for the team: {$conversation->human_reason}" : '';
+        $texts = $conversation->follow_ups_stopped ? "\n- Follow-up texts: stopped, the customer asked for no more. Answer only when they text." : '';
+
+        return <<<TXT
+- Mobile number: {$conversation->external_id}
+- Details: {$saved}
+- Application: {$status}{$checkIn}{$orders}{$notes}{$texts}
+TXT;
+    }
+
     /** The owner's pictures the bot can send, as a part of the instructions. Empty when there are none. */
     private static function gallery(Collection $pictures): string
     {

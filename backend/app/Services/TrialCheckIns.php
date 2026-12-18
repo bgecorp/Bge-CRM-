@@ -45,7 +45,8 @@ class TrialCheckIns
         }
         // An approved application is always a store's own form (a distributor agent's form makes none),
         // so it gets its check-in even when the chat was later tagged "agent".
-        $conversation = MessengerConversation::where('store_application_id', $application->id)->first();
+        // The chat the form came from, not the store's text-message chat.
+        $conversation = MessengerConversation::where('store_application_id', $application->id)->where('channel', '!=', 'sms')->first();
 
         $island = $this->island($application, $conversation);
         $days = (int) $this->settings->get($island === 'luzon' ? 'trial_check_in_days_luzon' : 'trial_check_in_days_vismin');
@@ -101,7 +102,7 @@ class TrialCheckIns
     }
 
     /** The day of the first paid order: one recorded for the store, or one the bot took in the chat. */
-    private function orderedOn(int $storeId): ?CarbonImmutable
+    public function orderedOn(int $storeId): ?CarbonImmutable
     {
         $delivered = Order::where('store_id', $storeId)->where('amount', '>', 0)->min('delivered_at');
         $chat = WebOrder::where('store_id', $storeId)->where('status', '!=', 'cancelled')->min('created_at');
@@ -173,7 +174,7 @@ class TrialCheckIns
         }
         $applications = StoreApplication::whereIn('store_id', $storeIds)->pluck('store_id', 'id');
         $out = [];
-        MessengerConversation::whereIn('store_application_id', $applications->keys())->whereNotNull('last_customer_at')
+        MessengerConversation::whereIn('store_application_id', $applications->keys())->where('channel', '!=', 'sms')->whereNotNull('last_customer_at')
             ->get(['store_application_id', 'last_customer_at', 'last_staff_at', 'customer_name'])
             ->each(function (MessengerConversation $c) use ($applications, &$out) {
                 $out[$applications[$c->store_application_id]] = [
@@ -205,7 +206,7 @@ class TrialCheckIns
     {
         $applications = StoreApplication::where('store_id', $storeId)->pluck('id');
 
-        return $applications->isEmpty() ? null : MessengerConversation::whereIn('store_application_id', $applications)->latest('last_customer_at')->first();
+        return $applications->isEmpty() ? null : MessengerConversation::whereIn('store_application_id', $applications)->where('channel', '!=', 'sms')->latest('last_customer_at')->first();
     }
 
     public function dueFor(int $storeId): ?FollowUp

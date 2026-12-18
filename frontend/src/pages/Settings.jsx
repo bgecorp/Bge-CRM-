@@ -4,17 +4,19 @@ import { api } from '../api.js';
 import { Empty, Field, PageHeader, Panel, useApi } from '../components.jsx';
 import ManyChatSettings from './ManyChatSettings.jsx';
 import MessengerBotSettings from './MessengerBotSettings.jsx';
+import SmsSettings from './SmsSettings.jsx';
 
 export default function Settings() {
   return (
     <>
-      <PageHeader title="Settings" subtitle="Prediction rules, sales team, products and the Messenger bot" />
+      <PageHeader title="Settings" subtitle="Prediction rules, sales team, products, the Messenger bot and text messages" />
       <ForecastSettings />
       <div className="grid-2">
         <Reps />
         <ProductsLink />
       </div>
       <ManyChatSettings />
+      <SmsSettings />
       <MessengerBotSettings />
     </>
   );

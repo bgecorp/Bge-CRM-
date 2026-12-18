@@ -33,14 +33,28 @@ Artisan::command('crm:create-admin', function () {
 // Messenger bot: answers chats whose waiting time is over, and runs photo checks.
 // The server starts this every minute; it keeps looking every few seconds for most of
 // that minute, so a waiting customer is answered within seconds of their time coming up.
-Artisan::command('messenger:tick {--once : Look once and stop}', function (App\Services\MessengerBot\Conversations $conversations) {
+Artisan::command('messenger:tick {--once : Look once and stop}', function (App\Services\MessengerBot\Conversations $conversations, App\Services\Sms\SmsOutreach $texts) {
     $until = now()->addSeconds(50);
+    $texted = null;
     do {
         $answered = $conversations->answerDue();
         $followed = $conversations->followUpDue();
         $checked = $conversations->runPendingChecks();
         if ($answered || $followed || $checked) {
             $this->info("Answered {$answered} chat(s), sent {$followed} follow-up(s), checked {$checked} application(s).");
+        }
+        // Text messages the system sends on its own: once a minute is plenty, and it keeps them leaving the SIM slowly.
+        if ($texted === null) {
+            try {
+                $texted = $texts->run();
+            } catch (Throwable $e) {
+                // Whatever goes wrong with the texts, Messenger chats are still answered.
+                $texted = 0;
+                report($e);
+            }
+            if ($texted) {
+                $this->info("Sent {$texted} text message(s).");
+            }
         }
         if ($this->option('once') || now()->gte($until)) {
             break;

@@ -19,6 +19,8 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\SalesRepController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\SmsController;
+use App\Http\Controllers\SmsIncomingController;
 use App\Http\Controllers\StockCountController;
 use App\Http\Controllers\StoreApplicationController;
 use App\Http\Controllers\StoreController;
@@ -40,6 +42,9 @@ Route::post('/web-orders', [WebOrderController::class, 'store'])->middleware('th
 Route::post('/manychat/incoming', ManyChatIncomingController::class)->middleware('throttle:600,1');
 Route::post('/manychat/choice', ManyChatChoiceController::class)->middleware('throttle:300,1');
 Route::match(['get', 'post'], '/manychat/typing', ManyChatTypingController::class)->middleware('throttle:600,1');
+
+// Public: the phone that sends and receives the texts posts each arriving text here. The long random code is the check.
+Route::post('/sms/incoming/{token}', SmsIncomingController::class)->where('token', '[A-Za-z0-9]{40}')->middleware('throttle:300,1,sms-incoming');
 
 // Public: a picture the bot sends. Messenger fetches it from here; the long random code in the address is the check.
 Route::get('/bot-pictures/{file}', [BotPictureController::class, 'file'])->where('file', '[A-Za-z0-9]{40}\.(jpg|png)')->middleware('throttle:600,1');
@@ -101,6 +106,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/manychat', [ManyChatController::class, 'update'])->middleware('throttle:20,1');
         Route::post('/manychat/secret', [ManyChatController::class, 'secret'])->middleware('throttle:10,1');
         Route::post('/manychat/check', [ManyChatController::class, 'check'])->middleware('throttle:20,1');
+        // The phone for text messages (Settings > Text messages (SMS)).
+        Route::get('/sms', [SmsController::class, 'show']);
+        Route::put('/sms', [SmsController::class, 'update'])->middleware('throttle:20,1,sms-settings');
+        Route::post('/sms/check', [SmsController::class, 'check'])->middleware('throttle:20,1,sms-check');
+        Route::post('/sms/connect', [SmsController::class, 'connect'])->middleware('throttle:10,1,sms-connect');
+        Route::post('/sms/test', [SmsController::class, 'test'])->middleware('throttle:5,1,sms-test');
         // Free-trial applications (Applications page).
         Route::get('/applications', [StoreApplicationController::class, 'index']);
         Route::post('/applications', [StoreApplicationController::class, 'store'])->middleware('throttle:30,1');

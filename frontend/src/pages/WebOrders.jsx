@@ -73,7 +73,7 @@ export default function WebOrders() {
                     <div className="muted small">{when(o.created_at)}</div>
                     {o.source !== 'website' && (
                       <div className="small">
-                        {o.source === 'test_chat' ? 'Test chat, not a real order' : 'From Messenger'}
+                        {o.source === 'test_chat' ? 'Test chat, not a real order' : o.source === 'sms' ? 'From a text (SMS)' : 'From Messenger'}
                         {o.messenger_conversation_id && <> · <Link to={`/conversations?open=${o.messenger_conversation_id}`}>Open chat</Link></>}
                       </div>
                     )}
