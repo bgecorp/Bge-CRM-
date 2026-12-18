@@ -956,6 +956,16 @@ class Conversations
             if ($fits) {
                 $client->sendText($subscriber, $text);
             }
+
+            return;
+        }
+        if (str_starts_with($buttons[0]['value'], 'packs:')) {
+            try {
+                $client->sendText($subscriber, config('messenger_bot.order_packs_hint'));
+            } catch (RuntimeException $e) {
+                // The question and its buttons did arrive: nobody needs to step in for this one line.
+                Log::warning('The line under the order buttons did not go out', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+            }
         }
     }
 
@@ -1458,7 +1468,7 @@ class Conversations
         $captions = '"'.implode('", "', array_column($this->buttonsAsked, 'caption')).'"';
 
         return $kind === 'packs'
-            ? "These buttons go out right under your reply: {$captions}. In your reply, ask how many packs in one or two short sentences and say they can tap one below or type another number. Do not list the three choices or their totals in your text."
+            ? "These buttons go out right under your reply: {$captions}. In your reply, ask how many packs in one or two short sentences and say they can tap one below. The system adds a line under the buttons that they can also type the number, so do not say that yourself. Do not list the three choices or their totals in your text."
             : "These buttons go out right under your reply: {$captions}. Your reply must name the saved address, which is \"{$orders->savedAddress($conversation)}\", and ask if the order goes there. Do not ask them to type it again. Write two paragraphs with an empty line between them: first the number of packs and the total, then only the address question. The customer gets the second one as its own message, with the buttons on it.";
     }
 

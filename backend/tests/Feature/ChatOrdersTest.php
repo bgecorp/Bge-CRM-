@@ -478,7 +478,9 @@ class ChatOrdersTest extends TestCase
         $this->assertStringContainsString('"12 packs ₱816", "24 packs ₱1,632", "36 packs ₱2,448"', collect($claude->calls[1]['messages'])->last()['content'][0]['content']);
 
         // One message: the bot's own words with the three buttons on it. The numbers are the owner's.
-        $this->assertCount(1, $sender->sent);
+        // Right under it, the owner's line that a number can be typed too.
+        $this->assertCount(2, $sender->sent);
+        $this->assertSame(['text', 'Pwede i-type kung ilang packs.'], $sender->sent[1]);
         [$kind, $text, $url, $buttons] = $sender->sent[0];
         $code = $chat->fresh()->form_token;
         $this->assertSame(['buttons', 'Ilang packs po? Pindutin lang sa baba, o i-type kung iba.', config('messenger_bot.form.choice_url')], [$kind, $text, $url]);
@@ -498,11 +500,11 @@ class ChatOrdersTest extends TestCase
         $this->assertSame('[The customer tapped the button: 24 packs ₱1,632]', $chat->messages()->where('sender', 'customer')->get()->last()->text);
         $this->assertStringContainsString('[The customer tapped the button: 24 packs ₱1,632]', json_encode($claude->calls[0]['messages'], JSON_UNESCAPED_UNICODE));
         // The total goes out first, then the address question as its own message with the buttons.
-        $this->assertCount(3, $sender->sent);
-        $this->assertSame(['text', 'Ayos, 24 packs po, ₱1,632 lahat!'], $sender->sent[1]);
-        $this->assertSame('Ipapadala po ba natin sa 12B, Mabuhay St?', $sender->sent[2][1]);
-        $this->assertSame(['Tama ang address', 'Iba ang address'], array_column($sender->sent[2][3], 'caption'));
-        $this->assertSame(['address:same', 'address:other'], array_column(array_column($sender->sent[2][3], 'payload'), 'order'));
+        $this->assertCount(4, $sender->sent);
+        $this->assertSame(['text', 'Ayos, 24 packs po, ₱1,632 lahat!'], $sender->sent[2]);
+        $this->assertSame('Ipapadala po ba natin sa 12B, Mabuhay St?', $sender->sent[3][1]);
+        $this->assertSame(['Tama ang address', 'Iba ang address'], array_column($sender->sent[3][3], 'caption'));
+        $this->assertSame(['address:same', 'address:other'], array_column(array_column($sender->sent[3][3], 'payload'), 'order'));
 
         // ManyChat's other shape (the values inside "payload") works too. The order is saved, and that reply carries no buttons.
         $this->fakeClaude([
@@ -514,7 +516,7 @@ class ChatOrdersTest extends TestCase
         $order = WebOrder::sole();
         $this->assertSame([24, 1632.0, 'cod', 'messenger'], [$order->items[0]['quantity'], (float) $order->total, $order->payment_method, $order->source]);
         $this->assertStringStartsWith('12B, Mabuhay St', $order->address);
-        $this->assertSame(['text', 'Salamat po, naka-save na ang order niyo!'], $sender->sent[3]);
+        $this->assertSame(['text', 'Salamat po, naka-save na ang order niyo!'], $sender->sent[4]);
         $this->assertNull($chat->messages()->where('text', 'Salamat po, naka-save na ang order niyo!')->sole()->buttons);
     }
 
@@ -708,6 +710,6 @@ class ChatOrdersTest extends TestCase
         $this->assertSame([$question], $send($question));
         $this->assertSame(['Sige po! Sa dati pa rin po ba ipapadala?'], $send('Sige po! Sa dati pa rin po ba ipapadala?'));
         // The question about the packs stays one message.
-        $this->assertSame(['Sige po! Ilang packs po?'], $send('Sige po! Ilang packs po?', 'packs'));
+        $this->assertSame(['Sige po! Ilang packs po?', 'Pwede i-type kung ilang packs.'], $send('Sige po! Ilang packs po?', 'packs'));
     }
 }

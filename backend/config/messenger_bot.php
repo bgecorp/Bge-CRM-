@@ -81,6 +81,9 @@ return [
     // Order buttons (how many packs, is the address right) go out on the bot's own reply. A reply too
     // long for Messenger to put buttons on is sent first, and the buttons follow under this line.
     'order_buttons_text' => 'Pindutin lang po ang sagot sa ibaba, o i-type po. 👇',
+    // Goes out right under the buttons with the numbers of packs (the owner's words). Messenger cannot
+    // show text below buttons in the same message, so it is a message of its own.
+    'order_packs_hint' => 'Pwede i-type kung ilang packs.',
 
     'form' => [
         'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),
