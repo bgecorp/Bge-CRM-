@@ -126,12 +126,28 @@ class Conversations
             || ($conversation->channel === 'sms' && $this->sms->enabled());
     }
 
+    /** Messenger counts the last 24 hours. Text messages count from midnight (the owner's rule), so the bot answers again the next day. */
     private function overDailyLimit(MessengerConversation $conversation): bool
     {
-        $limit = $conversation->channel === 'sms' ? config('sms.max_bot_replies_per_day') : config('messenger_bot.manychat.max_bot_replies_per_day');
+        $sms = $conversation->channel === 'sms';
+        $limit = $sms ? config('sms.max_bot_replies_per_day') : config('messenger_bot.manychat.max_bot_replies_per_day');
 
         return $conversation->channel !== 'test'
-            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>', now()->subDay())->count() >= $limit;
+            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>=', $sms ? $this->smsDayStart() : now()->subDay())->count() >= $limit;
+    }
+
+    private function smsDayStart(): Carbon
+    {
+        return now(config('sms.timezone'))->startOfDay()->timezone(config('app.timezone'));
+    }
+
+    /** Tells the customer, once a day, that the bot's texts for today are used up. */
+    private function tellSmsLimit(MessengerConversation $conversation): void
+    {
+        $text = $this->forChannel($conversation, config('sms.limit_reply'));
+        if (! $conversation->messages()->where('sender', 'bot')->where('text', $text)->where('created_at', '>=', $this->smsDayStart())->exists()) {
+            $this->announce($conversation, $text);
+        }
     }
 
     /**
@@ -193,14 +209,17 @@ class Conversations
         }
         if ($this->overDailyLimit($conversation)) {
             $sms = $conversation->channel === 'sms';
-            $conversation->update([
-                'answer_due_at' => null, 'needs_human' => true,
-                // A text chat stays paused: a machine on the other end (an automatic reply) would otherwise start again tomorrow.
-                'bot_paused' => $sms ? true : $conversation->bot_paused,
+            // Whoever clears the waiting answer first handles it, so the customer is not told twice.
+            $mine = MessengerConversation::whereKey($conversation->id)->whereNotNull('answer_due_at')->update(['answer_due_at' => null]);
+            $conversation->refresh()->update([
+                'needs_human' => true,
                 'human_reason' => $sms
-                    ? 'The bot sent this number very many texts in one day, so it is paused in this chat (the other end may be an automatic reply). Resume the bot here if this is a real customer.'
+                    ? 'The bot used up its '.config('sms.max_bot_replies_per_day').' texts for today in this chat. It answers again when the customer texts after midnight. Reply here if they need an answer today.'
                     : 'The bot has answered this customer very many times today, so it stopped. Please take over this chat.',
             ]);
+            if ($sms && $mine) {
+                $this->tellSmsLimit($conversation);
+            }
 
             return false;
         }

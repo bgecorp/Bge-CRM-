@@ -479,7 +479,7 @@ class SmsTest extends TestCase
         $this->assertSame(['follow_up_1'], SmsNotice::where('store_application_id', $late->id)->pluck('kind')->all());
     }
 
-    public function test_the_bot_pauses_itself_in_a_text_chat_that_got_very_many_replies(): void
+    public function test_the_bot_stops_after_the_daily_texts_says_so_once_and_answers_again_after_midnight(): void
     {
         $token = $this->switchOn();
         $phone = $this->fakePhone();
@@ -495,15 +495,28 @@ class SmsTest extends TestCase
 
         $this->incoming($token, self::NENA, 'Auto-reply: I am driving', 'evt-1')->assertOk();
 
+        // The customer is told, without the AI, and the team sees the chat.
         $chat->refresh();
-        $this->assertTrue($chat->bot_paused);
+        $this->assertFalse($chat->bot_paused);
         $this->assertTrue($chat->needs_human);
-        $this->assertCount(1, $phone->sent);
+        $this->assertNull($chat->answer_due_at);
+        $this->assertStringContainsString('25 texts for today', $chat->human_reason);
+        $this->assertCount(2, $phone->sent);
+        $this->assertSame(config('sms.limit_reply'), $phone->sent[1][1]);
+        $this->assertLessThanOrEqual(160, strlen(config('sms.limit_reply')));
         $this->assertCount(1, $claude->calls);
-        // It stays paused the next day too, until a person resumes it.
-        Carbon::setTestNow(now()->addDays(2));
+
+        // Told once a day only, right up to midnight.
+        Carbon::setTestNow(Carbon::parse('2026-12-18 23:59:00', 'Asia/Manila'));
         $this->incoming($token, self::NENA, 'Auto-reply: I am driving', 'evt-2')->assertOk();
-        $this->assertCount(1, $phone->sent);
+        $this->assertCount(2, $phone->sent);
+        $this->assertCount(1, $claude->calls);
+
+        // After midnight the bot answers again by itself, although less than 24 hours passed.
+        Carbon::setTestNow(Carbon::parse('2026-12-19 00:01:00', 'Asia/Manila'));
+        $this->incoming($token, self::NENA, 'Magkano po ulit?', 'evt-3')->assertOk();
+        $this->assertCount(3, $phone->sent);
+        $this->assertCount(2, $claude->calls);
     }
 
     public function test_an_order_summary_by_text_carries_plain_letters_only(): void
