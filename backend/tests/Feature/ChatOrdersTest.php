@@ -474,6 +474,7 @@ class ChatOrdersTest extends TestCase
         $service->answer($chat->fresh());
         $this->assertContains('send_order_buttons', array_column($claude->calls[0]['tools'], 'name'));
         $this->assertStringContainsString('send_order_buttons with kind "packs"', $claude->calls[0]['system']);
+        $this->assertStringContainsString('Ask one thing per message', $claude->calls[0]['system']);
         $this->assertStringContainsString('"12 packs ₱816", "24 packs ₱1,632", "36 packs ₱2,448"', collect($claude->calls[1]['messages'])->last()['content'][0]['content']);
 
         // One message: the bot's own words with the three buttons on it. The numbers are the owner's.
