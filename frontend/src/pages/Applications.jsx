@@ -12,7 +12,6 @@ const STATUS = {
   rejected: { label: 'Rejected', tone: 'neutral' },
 };
 const SOURCE = { manual: 'Typed in by staff', messenger: 'Messenger' };
-const MAX_PHOTOS = 4;
 // What happened to the "you are approved" message after an automatic approval.
 const TOLD = {
   waiting: 'The bot is about to tell the customer',
@@ -20,6 +19,7 @@ const TOLD = {
   failed: 'Customer NOT told: the message could not be sent',
   skipped: 'Customer NOT told: message them yourself',
 };
+const MAX_PHOTOS = 4;
 
 function when(value) {
   return new Date(value).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -79,12 +79,12 @@ export default function Applications() {
                     {a.category && <div className="muted small">{CATEGORY_LABELS[a.category]}</div>}
                     {a.auto_approved ? <div className="muted small">by the AI check</div> : a.reviewer && <div className="muted small">by {a.reviewer.name}</div>}
                     {a.status === 'new' && a.check?.auto_hold && <div className="muted small">Waits for you: {a.check.auto_hold}</div>}
+                    {TOLD[a.approved_message] && <div className="muted small">{TOLD[a.approved_message]}</div>}
                   </td>
                   <td className="right"><button className="btn btn-small" onClick={(e) => { e.stopPropagation(); setOpenId(a.id); }}>{a.status === 'new' ? 'Review' : 'Open'}</button></td>
                 </tr>
               ))}
             </tbody>
-                    {TOLD[a.approved_message] && <div className="muted small">{TOLD[a.approved_message]}</div>}
           </table>
         )}
       </Panel>
@@ -194,12 +194,12 @@ function Review({ id, onClose, onChanged }) {
           <dl className="bot-result-list app-details">
             <dt>Status</dt><dd><span className={`tag tag-${STATUS[a.status]?.tone}`}>{STATUS[a.status]?.label}</span>{a.auto_approved ? <span className="muted small"> by the AI check, {when(a.reviewed_at)}</span> : a.reviewer && <span className="muted small"> by {a.reviewer.name}, {when(a.reviewed_at)}</span>}</dd>
             {a.status === 'new' && a.check?.auto_hold && (<><dt>Not approved by itself</dt><dd>{a.check.auto_hold}</dd></>)}
+            {TOLD[a.approved_message] && (<><dt>Approved message</dt><dd>{TOLD[a.approved_message]}</dd></>)}
             <dt>Owner</dt><dd>{a.owner_name || '-'}</dd>
             <dt>Mobile</dt><dd>{a.phone || '-'}</dd>
             <dt>Address</dt><dd>{a.address || '-'}</dd>
             {a.stated_category && (<><dt>Type the customer picked</dt><dd>{CATEGORY_LABELS[a.stated_category] || a.stated_category}</dd></>)}
             <dt>Received</dt><dd>{when(a.created_at)} · {SOURCE[a.source] || a.source}</dd>
-            {TOLD[a.approved_message] && (<><dt>Approved message</dt><dd>{TOLD[a.approved_message]}</dd></>)}
             {a.messenger_url && (<><dt>Chat</dt><dd><a href={a.messenger_url} target="_blank" rel="noreferrer">Open chat</a></dd></>)}
             {a.notes && (<><dt>Notes</dt><dd>{a.notes}</dd></>)}
             {a.store && (<><dt>Customer record</dt><dd><Link to={`/stores/${a.store.id}`}>{a.store.name}</Link></dd></>)}
