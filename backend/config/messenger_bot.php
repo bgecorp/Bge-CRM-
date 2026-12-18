@@ -78,6 +78,10 @@ return [
     ],
 
     // The application form the bot sends as a button (page: /apply/<the customer's own code>).
+    // Order buttons (how many packs, is the address right) go out on the bot's own reply. A reply too
+    // long for Messenger to put buttons on is sent first, and the buttons follow under this line.
+    'order_buttons_text' => 'Pindutin lang po ang sagot sa ibaba, o i-type po. 👇',
+
     'form' => [
         'base_url' => rtrim(env('MESSENGER_FORM_URL', 'https://bgecorpsales.com/apply'), '/'),
         'button_text' => '📝 Pindutin po ang button sa ibaba para sagutan ang form. 👇',

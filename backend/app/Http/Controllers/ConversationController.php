@@ -58,11 +58,23 @@ class ConversationController extends Controller
     }
 
     /** Test chat only: a message (text, a picture, or both) as the customer. */
-    /** In a test chat, a tap on one of the three "who are you" buttons. Real chats tap them in Messenger. */
+    /** In a test chat, a tap on one of the three "who are you" buttons or on an order button. Real chats tap them in Messenger. */
     public function choose(Request $request, MessengerConversation $conversation)
     {
         $this->testOnly($conversation);
-        $data = $request->validate(['customer_type' => ['required', Rule::in(array_keys(Conversations::CUSTOMER_TYPES))]]);
+        $data = $request->validate([
+            'customer_type' => ['required_without:order_button', Rule::in(array_keys(Conversations::CUSTOMER_TYPES))],
+            'order_button' => ['required_without:customer_type', 'string', 'max:30'],
+        ]);
+        if (isset($data['order_button'])) {
+            try {
+                $this->conversations->orderButtonTapped($conversation, $data['order_button']);
+            } catch (RuntimeException $e) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
+
+            return $this->full($conversation);
+        }
         $this->conversations->chose($conversation, $data['customer_type']);
 
         return $this->full($conversation);

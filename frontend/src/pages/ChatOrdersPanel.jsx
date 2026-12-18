@@ -26,6 +26,7 @@ export default function ChatOrdersPanel() {
     price: String(data.messenger_order_pack_price),
     min: String(data.messenger_order_min_packs),
     ways: data.messenger_order_payments,
+    buttons: !!data.messenger_order_buttons,
   };
   const change = (patch) => {
     setSaved(false);
@@ -47,7 +48,7 @@ export default function ChatOrdersPanel() {
     }
     setBusy(true);
     try {
-      await api.put('/settings', { messenger_orders: values.on, messenger_order_pack_price: price, messenger_order_min_packs: min, messenger_order_payments: values.ways });
+      await api.put('/settings', { messenger_orders: values.on, messenger_order_pack_price: price, messenger_order_min_packs: min, messenger_order_payments: values.ways, messenger_order_buttons: values.buttons });
       setForm(null);
       setSaved(true);
       reload();
@@ -87,6 +88,15 @@ export default function ChatOrdersPanel() {
             </label>
           ))}
         </div>
+
+        <label className="field checkbox follow-ups-switch">
+          <span><input type="checkbox" checked={values.buttons} onChange={(e) => change({ buttons: e.target.checked })} /> Send tap buttons in Messenger</span>
+          <span className="field-hint">
+            When the bot asks how many packs, the customer gets three buttons to tap: {min ? `${min}, ${min * 2} and ${min * 3}` : 'three numbers of'} packs, each with its total.
+            When it asks about the saved address, they get “Tama ang address” and “Iba ang address”. They can still type their answer.
+            Text messages (SMS) cannot carry buttons. While this is off, you can still try the buttons in a test chat.
+          </span>
+        </label>
 
         <p className="muted small">
           Every order in the chat uses this price, minimum and ways to pay. If you change them, change them in the bot’s instructions above too, so the bot says the same when a customer only asks.

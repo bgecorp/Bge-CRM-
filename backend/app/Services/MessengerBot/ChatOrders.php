@@ -36,6 +36,9 @@ class ChatOrders
         'shipped' => 'Naipadala na', 'delivered' => 'Na-deliver na',
     ];
 
+    /** The two buttons under "does it go to your saved address?". */
+    public const ADDRESS_BUTTONS = ['address:same' => 'Tama ang address', 'address:other' => 'Iba ang address'];
+
     /** More packs than this in one chat order is for a person to look at first. */
     public const MAX_PACKS = 1000;
 
@@ -160,6 +163,69 @@ class ChatOrders
         }
 
         return [$new, false];
+    }
+
+    /**
+     * Whether the bot may put order buttons under its replies here. Only where it takes orders, and
+     * never in a text message, which cannot carry them. Like orders themselves, a test chat has them
+     * even while the owner's switch is off, so they can be tried first.
+     */
+    public function buttonsFor(MessengerConversation $conversation): bool
+    {
+        return $this->openFor($conversation) && $conversation->channel !== 'sms'
+            && ((bool) $this->settings->get('messenger_order_buttons') || $conversation->channel === 'test');
+    }
+
+    /** The address an order from this chat goes to unless the customer gives another. */
+    public function savedAddress(MessengerConversation $conversation): ?string
+    {
+        $open = WebOrder::where('messenger_conversation_id', $conversation->id)->where('status', 'new')->latest('id')->first();
+        $address = $open?->address ?? ($conversation->details['address'] ?? null);
+
+        return is_string($address) && trim($address) !== '' ? trim($address) : null;
+    }
+
+    /**
+     * The buttons the customer taps in place of typing, under a reply of the bot. The numbers on
+     * them come from Settings, never from the bot.
+     *
+     * @return list<array{caption: string, value: string}>
+     */
+    public function buttons(MessengerConversation $conversation, string $kind): array
+    {
+        if (! $this->buttonsFor($conversation)) {
+            throw new RuntimeException('There are no order buttons in this chat. Ask the customer to type their answer.');
+        }
+        if ($kind === 'packs') {
+            return array_map(fn (int $times) => ['caption' => $this->packsCaption($this->minimum() * $times), 'value' => 'packs:'.($this->minimum() * $times)], [1, 2, 3]);
+        }
+        if ($kind === 'address') {
+            if ($this->savedAddress($conversation) === null) {
+                throw new RuntimeException('No buttons were added: no delivery address is saved for this customer. Ask them to type their complete delivery address.');
+            }
+
+            return [['caption' => self::ADDRESS_BUTTONS['address:same'], 'value' => 'address:same'], ['caption' => self::ADDRESS_BUTTONS['address:other'], 'value' => 'address:other']];
+        }
+
+        throw new RuntimeException('Unknown kind of buttons. Use "packs" or "address".');
+    }
+
+    /** What a tapped button says, or null when it is not one of ours. */
+    public function tapCaption(string $value): ?string
+    {
+        if (preg_match('/^packs:([1-9][0-9]{0,3})$/', $value, $m)) {
+            return $this->packsCaption((int) $m[1]);
+        }
+
+        return self::ADDRESS_BUTTONS[$value] ?? null;
+    }
+
+    /** Messenger shows 20 characters on a button: the total is left off when it does not fit. */
+    private function packsCaption(int $packs): string
+    {
+        $full = "{$packs} packs ₱".number_format($packs * $this->price());
+
+        return mb_strlen($full) <= 20 ? $full : "{$packs} packs";
     }
 
     /** The customer changed their mind before the team confirmed: the order stays on the page, marked cancelled. */

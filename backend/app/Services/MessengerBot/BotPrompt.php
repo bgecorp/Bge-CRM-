@@ -157,6 +157,10 @@ TXT;
             ? ['two things from the customer: how many packs and where to deliver', 'and the way to pay, and ask for the address', "The only way to pay for now is {$names}, so do not ask how they will pay: say it, for example \"".(isset($ways['cod']) ? 'COD po, bayad pagdating' : $names.' po ang bayad').'". If they ask to pay another way, say kindly that only this is available for now and ask if that is OK. Do not call place_order until they agree; if they say no, do not save an order.']
             : ['three things from the customer: how many packs, where to deliver, and how they will pay', 'and ask for the other two together', 'Ask about payment in a few words, for example "'.(isset($ways['cod']) ? 'COD po ba o online, tulad ng '.reset($online) : implode(' po ba o ', array_slice($ways, 0, 2)))."?\"; give the whole list only if they ask what else they can use. The only ways to pay are: {$names}."];
 
+        // Tap buttons, where the owner has them switched on. A text message cannot carry them.
+        $first = $orders->minimum();
+        $taps = $orders->buttonsFor($conversation) ? "\n- Buttons the customer can tap: in the reply where you ask how many packs, call send_order_buttons with kind \"packs\". Three buttons then go out right under that reply ({$first}, ".($first * 2).' and '.($first * 3)." packs, each with its total), so say they can tap one or type another number, and do not list the choices in your text. In the reply where you name the saved address and ask if the order goes there, call send_order_buttons with kind \"address\" (the buttons \"Tama ang address\" and \"Iba ang address\"). A tap reaches you as \"[The customer tapped the button: …]\": take it as the customer's own answer and go on from it. \"Tama ang address\" means the saved address is right. \"Iba ang address\" means ask them to type the complete new address. The customer may always type an answer instead; never insist on a tap, and send no buttons when they already gave that answer." : '';
+
         return <<<TXT
 
 Taking an order:
@@ -168,7 +172,7 @@ When the customer wants to buy packs, you take the order yourself, from start to
 - If the customer asks whether they already have an order, look at "Orders from this chat" in the saved lines and answer from it, with the order number. If there is none yet, say what is still missing and finish the order with them now.
 - If the customer asks for their order summary or a copy of their order ("saan summary", "patingin ng order ko"), or says they did not get it, call send_order_summary and say in one short sentence that it is below. Never type the summary yourself. It is not an official receipt; if they ask for one of those, leave a note with ask_team.
 - If the customer no longer wants the order, call cancel_order straight away, tell them it is cancelled, and at most say in one light line that they can order again anytime. Do not argue or try to win the order back.
-- The team, not you, confirms the order and the delivery date. You can say the order is confirmed or shipped only when the saved lines say so. Never hint at when it will arrive.
+- The team, not you, confirms the order and the delivery date. You can say the order is confirmed or shipped only when the saved lines say so. Never hint at when it will arrive.{$taps}
 
 TXT;
     }

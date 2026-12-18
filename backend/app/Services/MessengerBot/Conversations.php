@@ -65,6 +65,13 @@ class Conversations
      */
     private ?array $orderSummary = null;
 
+    /**
+     * Set by the send_order_buttons tool while a reply is being written: the buttons that go out on it.
+     *
+     * @var list<array{caption: string, value: string}>|null
+     */
+    private ?array $buttonsAsked = null;
+
     /** Set by the stop_follow_ups tool while a reply is being written. */
     private bool $followUpsStopped = false;
 
@@ -288,6 +295,7 @@ class Conversations
         $this->formAsked = false;
         $this->picturesAsked = [];
         $this->orderSummary = null;
+        $this->buttonsAsked = null;
         $this->followUpsStopped = false;
         try {
             $reply = $this->forChannel($conversation, self::withoutCompanyName($this->reply($conversation, $offerForm)));
@@ -303,6 +311,7 @@ class Conversations
                 return false;
             }
             $reply = $this->forChannel($conversation, config('messenger_bot.conversation.fallback_reply'));
+            $this->buttonsAsked = null; // The standard holding message carries no buttons either.
         }
 
         // The standard holding message never carries the form or pictures.
@@ -316,7 +325,7 @@ class Conversations
             'bot_error' => $error,
         ], $error ? ['needs_human' => true, 'human_reason' => 'The bot could not reply, so it sent the standard holding message.'] : []));
 
-        $this->deliver($conversation, $reply, $formUrl, $pictures, false, $this->orderSummary);
+        $this->deliver($conversation, $reply, $formUrl, $pictures, false, $this->orderSummary, $this->buttonsAsked);
         // The customer may now go quiet: the first follow-up of this round gets its time.
         if (! $error && ! $newer) {
             $this->scheduleFollowUp($conversation->refresh());
@@ -343,6 +352,15 @@ class Conversations
         $message = $this->store($conversation, 'bot', $reply, null, null, $formUrl !== null && ! $choice, $choice);
         if ($followUp) {
             $message->update(['follow_up' => true]);
+        }
+        // Order buttons ride on the reply itself. A reply that saved the order needs none, and a text message cannot carry any.
+        if ($this->orderSummary !== null || $conversation->channel === 'sms') {
+            $this->buttonsAsked = null;
+        }
+        if ($this->buttonsAsked !== null) {
+            // The buttons carry the chat's own long random code, which ties a tap to this chat.
+            $conversation->update(['form_token' => $conversation->form_token ?: Str::random(40)]);
+            $message->update(['buttons' => $this->buttonsAsked]);
         }
         if ($this->orderSummary !== null) {
             $this->store($conversation, 'bot', $this->orderSummary['text']);
@@ -399,6 +417,7 @@ class Conversations
         $this->formAsked = false;
         $this->picturesAsked = [];
         $this->orderSummary = null;
+        $this->buttonsAsked = null;
         $this->followUpsStopped = false;
         $reply = null;
         try {
@@ -423,7 +442,7 @@ class Conversations
 
         [$formUrl, $pictures] = $this->record($conversation, $reply, $this->formAsked, true, true);
         $conversation->update(['last_bot_at' => now(), 'answering_at' => null, 'follow_ups_sent' => $number, 'follow_up_due_at' => null]);
-        if ($this->deliver($conversation, $reply, $formUrl, $pictures, true, $this->orderSummary)) {
+        if ($this->deliver($conversation, $reply, $formUrl, $pictures, true, $this->orderSummary, $this->buttonsAsked)) {
             $this->scheduleFollowUp($conversation->refresh());
         }
 
@@ -639,6 +658,27 @@ class Conversations
         return $answer;
     }
 
+    /**
+     * The customer tapped an order button (how many packs, is the address right). The tap is kept
+     * in the chat as their message, and the bot answers it like any other message.
+     *
+     * @return MessengerMessage|null null when it is the same tap again, seconds later
+     */
+    public function orderButtonTapped(MessengerConversation $conversation, string $value): ?MessengerMessage
+    {
+        $caption = app(ChatOrders::class)->tapCaption($value);
+        if ($caption === null) {
+            throw new RuntimeException('Unknown button.');
+        }
+        $tap = "[The customer tapped the button: {$caption}]";
+        $last = $conversation->messages()->reorder('id', 'desc')->first();
+        if ($last !== null && $last->sender === 'customer' && $last->text === $tap && $last->created_at?->gt(now()->subSeconds(15))) {
+            return null;
+        }
+
+        return $this->customerMessage($conversation, $tap);
+    }
+
     /** Saves who the customer says they are. Anything that is not one of the three kinds is ignored. */
     public function setCustomerType(MessengerConversation $conversation, ?string $type): bool
     {
@@ -811,7 +851,7 @@ class Conversations
 
     /** Hands a reply to the channel. The test chat only shows it on screen. */
     /** @param  list<BotPicture>  $pictures  the owner's pictures that follow the reply */
-    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false, ?array $orderSummary = null): bool
+    private function deliver(MessengerConversation $conversation, string $text, ?string $formUrl = null, array $pictures = [], bool $followUp = false, ?array $orderSummary = null, ?array $buttons = null): bool
     {
         if ($conversation->channel === 'test') {
             return true;
@@ -826,7 +866,7 @@ class Conversations
         }
         try {
             $client = $this->manyChatClient();
-            $client->sendText((string) $conversation->external_id, $text);
+            $this->sendReply($client, $conversation, $text, $buttons);
             if ($orderSummary !== null) {
                 $this->sendOrderSummary($client, $conversation, $orderSummary);
             }
@@ -874,6 +914,39 @@ class Conversations
         }
 
         return true;
+    }
+
+    /**
+     * The reply itself, with its order buttons when it has any. Messenger puts buttons on a message
+     * of up to 640 characters: a longer reply goes out first and the buttons follow under a short line.
+     * If ManyChat will not send the buttons, the customer still gets the reply and types their answer.
+     *
+     * @param  list<array{caption: string, value: string}>|null  $buttons
+     */
+    private function sendReply(object $client, MessengerConversation $conversation, string $text, ?array $buttons): void
+    {
+        $subscriber = (string) $conversation->external_id;
+        if (! $buttons) {
+            $client->sendText($subscriber, $text);
+
+            return;
+        }
+        $fits = mb_strlen($text) <= 640;
+        if (! $fits) {
+            $client->sendText($subscriber, $text);
+        }
+        try {
+            // Tap buttons: nothing opens. ManyChat posts the tapped one to choice_url (ManyChatChoiceController).
+            $client->sendChoice($subscriber, $fits ? $text : config('messenger_bot.order_buttons_text'), config('messenger_bot.form.choice_url'), array_map(
+                fn (array $b) => ['caption' => $b['caption'], 'payload' => ['code' => $conversation->form_token, 'order' => $b['value']]],
+                $buttons,
+            ));
+        } catch (RuntimeException $e) {
+            Log::warning('ManyChat refused the order buttons; the reply went out without them', ['conversation' => $conversation->id, 'error' => $e->getMessage()]);
+            if ($fits) {
+                $client->sendText($subscriber, $text);
+            }
+        }
     }
 
     /** The customer gets the designed picture; if it cannot be made or sent, the same summary goes out as text. */
@@ -1034,6 +1107,7 @@ class Conversations
         $this->formAsked = false;
         $this->picturesAsked = [];
         $this->orderSummary = null;
+        $this->buttonsAsked = null;
         $this->followUpsStopped = false;
         try {
             $reply = $this->forChannel($conversation, self::withoutCompanyName($this->reply($conversation, false, $note)));
@@ -1055,7 +1129,7 @@ class Conversations
         $this->record($conversation, $reply, false, false, true);
         $conversation->update(['last_bot_at' => now(), 'answering_at' => null]);
 
-        $went = $this->deliver($conversation, $reply, null, [], true, $this->orderSummary);
+        $went = $this->deliver($conversation, $reply, null, [], true, $this->orderSummary, $this->buttonsAsked);
         if (! $went && $conversation->channel === 'sms') {
             // The phone did not take it: it is not kept in the chat as if it had gone out.
             $conversation->messages()->where('sender', 'bot')->where('id', '>', $lastSeen)->delete();
@@ -1131,6 +1205,9 @@ class Conversations
         $tools = $sms
             ? array_values(array_filter(self::tools(false, true, $orders, $payments), fn (array $t) => ! in_array($t['name'], ['submit_application', 'send_form', 'send_pictures'], true)))
             : self::tools($library->isNotEmpty(), (bool) $this->settings->get('messenger_follow_ups'), $orders, $payments);
+        if (! app(ChatOrders::class)->buttonsFor($conversation)) {
+            $tools = array_values(array_filter($tools, fn (array $t) => $t['name'] !== 'send_order_buttons'));
+        }
         $system = $sms
             ? BotPrompt::sms($this->instructions->current(), $conversation->refresh(), $this->manychat->status()['page_name'] ?? null)
             : BotPrompt::live($this->instructions->current(), $conversation->refresh(), $formAttached || $this->formAsked, $library);
@@ -1240,6 +1317,7 @@ class Conversations
                 'place_order' => $this->toolPlaceOrder($conversation, $input),
                 'cancel_order' => $this->toolCancelOrder($conversation),
                 'send_order_summary' => $this->toolSendOrderSummary($conversation, $input),
+                'send_order_buttons' => $this->toolSendOrderButtons($conversation, $input),
                 'send_form' => $this->toolSendForm($conversation),
                 'send_pictures' => $this->toolSendPictures($input),
                 'stop_follow_ups' => $this->toolStopFollowUps($conversation),
@@ -1337,6 +1415,19 @@ class Conversations
         }
 
         return "The summary of order {$order->order_number} is sent right under your reply. Do not repeat its details or write a summary yourself: in one short sentence, say it is below.";
+    }
+
+    /** Buttons under the reply being written: the numbers of packs, or "is the saved address right". */
+    private function toolSendOrderButtons(MessengerConversation $conversation, array $input): string
+    {
+        $orders = app(ChatOrders::class);
+        $kind = is_string($input['kind'] ?? null) ? $input['kind'] : '';
+        $this->buttonsAsked = $orders->buttons($conversation, $kind);
+        $captions = '"'.implode('", "', array_column($this->buttonsAsked, 'caption')).'"';
+
+        return $kind === 'packs'
+            ? "These buttons go out right under your reply: {$captions}. In your reply, ask how many packs in one or two short sentences and say they can tap one below or type another number. Do not list the three choices or their totals in your text."
+            : "These buttons go out right under your reply: {$captions}. Your reply must name the saved address, which is \"{$orders->savedAddress($conversation)}\", and ask if the order goes there. Do not ask them to type it again.";
     }
 
     /** The order summary the way this chat can carry it: the full page in Messenger, a few plain lines in a text. */
@@ -1437,6 +1528,12 @@ class Conversations
             'description' => 'Send the customer the order summary of an order they already have in this chat, once more. Call it when they ask for their summary or a copy of their order, want to see or check their order, or say they did not get the summary. Not needed right after place_order: the summary then goes out by itself.',
             'inputSchema' => ['type' => 'object', 'properties' => [
                 'order_number' => $string('Only when the customer means an order other than their latest one'),
+            ]],
+        ], [
+            'name' => 'send_order_buttons',
+            'description' => 'Put buttons right under your reply, so the customer taps their answer in place of typing it. kind "packs": three buttons with the usual numbers of packs and their totals; use it in the reply where you ask how many packs. kind "address": the buttons "Tama ang address" and "Iba ang address"; use it in the reply where you name the saved address and ask if the order goes there. The system writes the buttons. A tap comes back to you as the customer\'s next message.',
+            'inputSchema' => ['type' => 'object', 'required' => ['kind'], 'properties' => [
+                'kind' => ['type' => 'string', 'enum' => ['packs', 'address'], 'description' => 'Which buttons to send'],
             ]],
         ]] : [], $followUps ? [[
             'name' => 'stop_follow_ups',

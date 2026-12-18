@@ -62,7 +62,8 @@ class ManyChatClient
 
     /**
      * Sends a short message with up to three buttons that open nothing: a tap makes ManyChat post
-     * the button's payload to $url on this site, and what that answers is sent to the customer.
+     * the button's payload to $url on this site, and what that answers is sent to the customer
+     * (nothing, for an order button: the bot's reply to the tap goes out as its own message).
      *
      * @param  list<array{caption: string, payload: array<string, string>}>  $buttons
      */

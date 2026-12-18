@@ -229,6 +229,8 @@ function Chat({ id, onClose }) {
 
   // In a test chat, tap one of the three "who are you" buttons as the customer would in Messenger.
   const choose = (type) => run(() => api.post(`/conversations/${id}/choose`, { customer_type: type }));
+  // The same for an order button (how many packs, is the address right).
+  const tap = (value) => run(() => api.post(`/conversations/${id}/choose`, { order_button: value }));
 
   async function send(e) {
     e.preventDefault();
@@ -306,6 +308,14 @@ function Chat({ id, onClose }) {
                     {CHOICES.map(([type, label]) => (c.channel === 'test'
                       ? <button key={type} type="button" className="btn btn-small" disabled={busy} onClick={() => choose(type)}>{label}</button>
                       : <span key={type} className="conv-choice">{label}</span>))}
+                  </div>
+                )}
+                {m.buttons?.length > 0 && (
+                  <div className="conv-form-button">
+                    Sent with buttons the customer taps in Messenger:{' '}
+                    {m.buttons.map((b) => (c.channel === 'test'
+                      ? <button key={b.value} type="button" className="btn btn-small" disabled={busy} onClick={() => tap(b.value)}>{b.caption}</button>
+                      : <span key={b.value} className="conv-choice">{b.caption}</span>))}
                   </div>
                 )}
               </div>

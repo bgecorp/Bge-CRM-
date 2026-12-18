@@ -57,6 +57,8 @@ class CrmSettings
         'messenger_order_min_packs' => 12,
         // The ways to pay the bot may offer and save (keys of ChatOrders::PAYMENTS).
         'messenger_order_payments' => ['cod'],
+        // Tap buttons in Messenger for the number of packs and "is the address right". Off until the owner switches it on.
+        'messenger_order_buttons' => false,
         // Text messages (SMS), sent from the phone connected in Settings > Text messages (SMS).
         // A text right after a store's application comes in. {store} and {name} as above.
         'sms_received_on' => true,
@@ -101,6 +103,7 @@ class CrmSettings
         'messenger_order_pack_price' => ['integer', 'min:1', 'max:10000'],
         'messenger_order_min_packs' => ['integer', 'min:1', 'max:1000'],
         'messenger_order_payments' => ['array', 'min:1', 'in:cod,gcash,qrph,card,shopeepay,spaylater'],
+        'messenger_order_buttons' => ['boolean'],
         'sms_received_on' => ['boolean'],
         // Three parts of a plain text at most, before the names go in.
         'sms_received_message' => ['string', 'min:10', 'max:400'],

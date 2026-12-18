@@ -6,6 +6,7 @@ use App\Models\FollowUp;
 use App\Models\MessengerConversation;
 use App\Models\Store;
 use App\Models\StoreApplication;
+use App\Models\User;
 use App\Models\WebOrder;
 use App\Services\CrmSettings;
 use App\Services\MessengerBot\BotPrompt;
@@ -419,5 +420,233 @@ class ChatOrdersTest extends TestCase
         $store = Store::create(['name' => 'King Store', 'category' => 'regular_sari_sari']);
 
         return StoreApplication::create(['source' => 'messenger', 'status' => 'approved', 'store_name' => 'King Store', 'owner_name' => 'King Mark Baco', 'address' => 'Quezon City, Metro Manila', 'store_id' => $store->id, 'reviewed_at' => now()]);
+    }
+
+    /** A fake ManyChat that keeps everything it was asked to send, in order. */
+    private function fakeMessenger(bool $refuseButtons = false): object
+    {
+        $sender = new class
+        {
+            public array $sent = [];
+
+            public bool $refuseButtons = false;
+
+            public function sendText(string $subscriberId, string $text): void
+            {
+                $this->sent[] = ['text', $text];
+            }
+
+            public function sendImages(string $subscriberId, array $urls): void
+            {
+                $this->sent[] = ['images', $urls];
+            }
+
+            public function sendChoice(string $subscriberId, string $text, string $url, array $buttons): void
+            {
+                if ($this->refuseButtons) {
+                    throw new \RuntimeException('ManyChat said no.');
+                }
+                $this->sent[] = ['buttons', $text, $url, $buttons];
+            }
+        };
+        $sender->refuseButtons = $refuseButtons;
+        app()->instance('manychat.client', $sender);
+        app(ManyChatSettings::class)->setEnabled(true);
+        app(CrmSettings::class)->update(['messenger_order_buttons' => true]);
+
+        return $sender;
+    }
+
+    private function buttonsCall(string $kind, string $reply): array
+    {
+        return [[['type' => 'tool_use', 'id' => 't1', 'name' => 'send_order_buttons', 'input' => ['kind' => $kind]]], $reply];
+    }
+
+    public function test_the_bot_asks_how_many_packs_with_buttons_and_a_tap_is_the_customers_answer(): void
+    {
+        $sender = $this->fakeMessenger();
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => '555001']);
+        $service = app(Conversations::class);
+
+        // The bot is told about the buttons, and has the tool for them.
+        $claude = $this->fakeClaude($this->buttonsCall('packs', 'Ilang packs po? Pindutin lang sa baba, o i-type kung iba.'));
+        $service->customerMessage($chat, 'Order po ako');
+        $service->answer($chat->fresh());
+        $this->assertContains('send_order_buttons', array_column($claude->calls[0]['tools'], 'name'));
+        $this->assertStringContainsString('send_order_buttons with kind "packs"', $claude->calls[0]['system']);
+        $this->assertStringContainsString('"12 packs ₱816", "24 packs ₱1,632", "36 packs ₱2,448"', collect($claude->calls[1]['messages'])->last()['content'][0]['content']);
+
+        // One message: the bot's own words with the three buttons on it. The numbers are the owner's.
+        $this->assertCount(1, $sender->sent);
+        [$kind, $text, $url, $buttons] = $sender->sent[0];
+        $code = $chat->fresh()->form_token;
+        $this->assertSame(['buttons', 'Ilang packs po? Pindutin lang sa baba, o i-type kung iba.', config('messenger_bot.form.choice_url')], [$kind, $text, $url]);
+        $this->assertSame(40, strlen($code));
+        $this->assertSame([
+            ['caption' => '12 packs ₱816', 'payload' => ['code' => $code, 'order' => 'packs:12']],
+            ['caption' => '24 packs ₱1,632', 'payload' => ['code' => $code, 'order' => 'packs:24']],
+            ['caption' => '36 packs ₱2,448', 'payload' => ['code' => $code, 'order' => 'packs:36']],
+        ], $buttons);
+        $this->assertSame(['12 packs ₱816', '24 packs ₱1,632', '36 packs ₱2,448'], array_column($chat->messages()->get()->last()->buttons, 'caption'));
+
+        // A tap: nothing is sent back by ManyChat itself, the tap is the customer's message, and the bot answers it.
+        $claude = $this->fakeClaude($this->buttonsCall('address', 'Ayos, 24 packs po, ₱1,632 lahat! Ipapadala po ba natin sa 12B, Mabuhay St?'));
+        $this->postJson('/api/manychat/choice', ['code' => $code, 'order' => 'packs:24'])
+            ->assertOk()->assertExactJson(['version' => 'v2', 'content' => ['messages' => [], 'actions' => [], 'quick_replies' => []]]);
+        $service->answer($chat->fresh()); // In a test the reply may already be out; then this does nothing.
+        $this->assertSame('[The customer tapped the button: 24 packs ₱1,632]', $chat->messages()->where('sender', 'customer')->get()->last()->text);
+        $this->assertStringContainsString('[The customer tapped the button: 24 packs ₱1,632]', json_encode($claude->calls[0]['messages'], JSON_UNESCAPED_UNICODE));
+        $this->assertCount(2, $sender->sent);
+        $this->assertSame(['Tama ang address', 'Iba ang address'], array_column($sender->sent[1][3], 'caption'));
+        $this->assertSame(['address:same', 'address:other'], array_column(array_column($sender->sent[1][3], 'payload'), 'order'));
+
+        // ManyChat's other shape (the values inside "payload") works too. The order is saved, and that reply carries no buttons.
+        $this->fakeClaude([
+            [['type' => 'tool_use', 'id' => 't1', 'name' => 'send_order_buttons', 'input' => ['kind' => 'packs']], ['type' => 'tool_use', 'id' => 't2', 'name' => 'place_order', 'input' => ['packs' => 24, 'payment_method' => 'cod']]],
+            'Salamat po, naka-save na ang order niyo!',
+        ]);
+        $this->postJson('/api/manychat/choice', ['payload' => ['code' => $code, 'order' => 'address:same']])->assertOk();
+        $service->answer($chat->fresh());
+        $order = WebOrder::sole();
+        $this->assertSame([24, 1632.0, 'cod', 'messenger'], [$order->items[0]['quantity'], (float) $order->total, $order->payment_method, $order->source]);
+        $this->assertStringStartsWith('12B, Mabuhay St', $order->address);
+        $this->assertSame(['text', 'Salamat po, naka-save na ang order niyo!'], $sender->sent[2]);
+        $this->assertNull($chat->messages()->where('text', 'Salamat po, naka-save na ang order niyo!')->sole()->buttons);
+    }
+
+    public function test_taps_that_are_not_ours_are_refused_and_a_double_tap_counts_once(): void
+    {
+        $this->fakeMessenger();
+        $this->fakeClaude(['Sige po.', 'Sige po.', 'Sige po.']);
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => '555002', 'form_token' => str_repeat('a', 40)]);
+        $before = $chat->messages()->count();
+
+        foreach ([['code' => str_repeat('b', 40), 'order' => 'packs:24'], ['code' => 'short', 'order' => 'packs:24'], ['code' => str_repeat('a', 40), 'order' => 'packs:0'],
+            ['code' => str_repeat('a', 40), 'order' => 'packs:99999'], ['code' => str_repeat('a', 40), 'order' => 'free:1'], ['code' => str_repeat('a', 40), 'order' => ['packs:24']]] as $bad) {
+            $this->postJson('/api/manychat/choice', $bad)->assertNotFound();
+        }
+        $this->assertSame($before, $chat->messages()->count());
+
+        // The same button twice in a row is one answer; the code of a test chat or a text chat opens nothing here.
+        $this->postJson('/api/manychat/choice', ['code' => str_repeat('a', 40), 'order' => 'packs:12'])->assertOk();
+        MessengerConversation::whereKey($chat->id)->update(['answer_due_at' => null]);
+        $chat->messages()->where('sender', 'bot')->where('id', '>', 0)->where('text', 'Sige po.')->delete();
+        $this->postJson('/api/manychat/choice', ['code' => str_repeat('a', 40), 'order' => 'packs:12'])->assertOk();
+        $this->assertSame(1, $chat->messages()->where('text', '[The customer tapped the button: 12 packs ₱816]')->count());
+        $test = $this->chat(['form_token' => str_repeat('c', 40)]);
+        $this->postJson('/api/manychat/choice', ['code' => str_repeat('c', 40), 'order' => 'packs:12'])->assertNotFound();
+        $this->assertSame(0, $test->messages()->count());
+
+        // While the bot is paused the tap is still kept for the team, and nobody is answered by the bot.
+        $chat->update(['bot_paused' => true]);
+        $this->postJson('/api/manychat/choice', ['code' => str_repeat('a', 40), 'order' => 'address:other'])->assertOk();
+        $this->assertSame('[The customer tapped the button: Iba ang address]', $chat->messages()->get()->last()->text);
+        $this->assertNull($chat->fresh()->answer_due_at);
+    }
+
+    public function test_buttons_follow_a_long_reply_and_a_reply_still_goes_out_when_manychat_refuses_them(): void
+    {
+        $sender = $this->fakeMessenger();
+        $chat = $this->chat(['channel' => 'manychat', 'external_id' => '555003']);
+        $service = app(Conversations::class);
+
+        // Messenger puts buttons on at most 640 characters: a longer reply goes first, the buttons after it.
+        $long = str_repeat('Masarap po ang kape namin. ', 30);
+        $this->fakeClaude($this->buttonsCall('packs', $long));
+        $service->customerMessage($chat, 'Kwento ka muna, tapos order ako');
+        $service->answer($chat->fresh());
+        $this->assertSame(['text', trim($long)], $sender->sent[0]);
+        $this->assertSame(['buttons', config('messenger_bot.order_buttons_text')], array_slice($sender->sent[1], 0, 2));
+        $this->assertCount(3, $sender->sent[1][3]);
+
+        // ManyChat refuses buttons: the customer still gets the bot's words, once, and nobody is called in.
+        $sender = $this->fakeMessenger(true);
+        $this->fakeClaude($this->buttonsCall('packs', 'Ilang packs po?'));
+        $service->customerMessage($chat->fresh(), 'Order ulit');
+        $service->answer($chat->fresh());
+        $this->assertSame([['text', 'Ilang packs po?']], $sender->sent);
+        $this->assertFalse((bool) $chat->fresh()->needs_human);
+
+        // With no address saved there is nothing to confirm by button: the bot is told to ask for it.
+        $sender = $this->fakeMessenger();
+        $chat->update(['details' => ['store_name' => 'King Store', 'owner_name' => 'King Mark Baco', 'phone' => '09170000000']]);
+        $claude = $this->fakeClaude($this->buttonsCall('address', 'Saan po namin ipapadala? Paki-type po ang kumpletong address.'));
+        $service->customerMessage($chat->fresh(), '12 packs po');
+        $service->answer($chat->fresh());
+        $result = collect($claude->calls[1]['messages'])->last()['content'][0];
+        $this->assertTrue($result['is_error']);
+        $this->assertStringContainsString('no delivery address is saved', $result['content']);
+        $this->assertSame([['text', 'Saan po namin ipapadala? Paki-type po ang kumpletong address.']], $sender->sent);
+    }
+
+    public function test_order_buttons_follow_the_owners_price_and_stay_out_of_text_messages_and_closed_chats(): void
+    {
+        $orders = app(ChatOrders::class);
+        $chat = $this->chat();
+
+        // The numbers on the buttons are the owner's minimum and price, whatever they are set to.
+        app(CrmSettings::class)->update(['messenger_order_pack_price' => 75, 'messenger_order_min_packs' => 10]);
+        $this->assertSame(['10 packs ₱750', '20 packs ₱1,500', '30 packs ₱2,250'], array_column($orders->buttons($chat, 'packs'), 'caption'));
+        $this->assertSame('24 packs ₱1,800', $orders->tapCaption('packs:24'));
+        // Messenger shows 20 characters on a button.
+        app(CrmSettings::class)->update(['messenger_order_pack_price' => 99999, 'messenger_order_min_packs' => 500]);
+        foreach ($orders->buttons($chat, 'packs') as $button) {
+            $this->assertLessThanOrEqual(20, mb_strlen($button['caption']));
+        }
+        app(CrmSettings::class)->update(['messenger_order_pack_price' => 68, 'messenger_order_min_packs' => 12]);
+
+        // A text message carries no buttons: the bot has no such tool there and is not told about them.
+        $sms = $this->chat(['channel' => 'sms', 'external_id' => '+639170000000']);
+        $this->assertStringNotContainsString('send_order_buttons', BotPrompt::sms([], $sms));
+        $this->assertStringContainsString('send_order_buttons', BotPrompt::live([], $chat, false));
+
+        // The owner's switch is off: a real chat has no buttons, and the bot is neither told about them nor given the tool.
+        // A test chat has them all the same, so the owner can try them first.
+        app(ManyChatSettings::class)->setEnabled(true);
+        $real = $this->chat(['channel' => 'manychat', 'external_id' => '555004']);
+        $this->assertFalse($orders->buttonsFor($real));
+        $this->assertTrue($orders->buttonsFor($chat));
+        $this->assertStringNotContainsString('send_order_buttons', BotPrompt::live([], $real, false));
+        $claude = $this->fakeClaude(['Ilang packs po?']);
+        app()->instance('manychat.client', new class
+        {
+            public function sendText(string $subscriberId, string $text): void {}
+        });
+        app(Conversations::class)->customerMessage($real, 'Order po');
+        app(Conversations::class)->answer($real->fresh());
+        $this->assertContains('place_order', array_column($claude->calls[0]['tools'], 'name'));
+        $this->assertNotContains('send_order_buttons', array_column($claude->calls[0]['tools'], 'name'));
+        app(CrmSettings::class)->update(['messenger_order_buttons' => true]);
+        $this->assertTrue($orders->buttonsFor($real));
+        $this->assertStringContainsString('send_order_buttons', BotPrompt::live([], $real, false));
+
+        // Orders switched off: no buttons for a real chat either way.
+        app(CrmSettings::class)->update(['messenger_orders' => false]);
+        $this->assertStringNotContainsString('send_order_buttons', BotPrompt::live([], $real, false));
+        $this->assertNotContains('send_order_buttons', array_column(Conversations::tools(true, true, false), 'name'));
+        $this->expectException(\RuntimeException::class);
+        $orders->buttons($real, 'packs');
+    }
+
+    public function test_the_owner_can_tap_order_buttons_in_a_test_chat(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']), 'sanctum');
+        $chat = $this->chat();
+        $this->fakeClaude($this->buttonsCall('packs', 'Ilang packs po?'));
+        app(Conversations::class)->customerMessage($chat, 'Order po');
+        app(Conversations::class)->answer($chat->fresh());
+
+        $shown = $this->getJson("/api/conversations/{$chat->id}")->assertOk()->json('messages');
+        $this->assertSame(['packs:12', 'packs:24', 'packs:36'], array_column(end($shown)['buttons'], 'value'));
+
+        $this->postJson("/api/conversations/{$chat->id}/choose", ['order_button' => 'packs:36'])->assertOk()
+            ->assertJsonPath('messages.'.count($shown).'.text', '[The customer tapped the button: 36 packs ₱2,448]');
+        $this->assertNotNull($chat->fresh()->answer_due_at);
+        $this->postJson("/api/conversations/{$chat->id}/choose", ['order_button' => 'nonsense'])->assertStatus(422);
+        $this->postJson("/api/conversations/{$chat->id}/choose", [])->assertStatus(422);
+
+        // The buttons of a real chat cannot be tapped from the CRM: only the customer taps those.
+        $real = $this->chat(['channel' => 'manychat', 'external_id' => '555005']);
+        $this->postJson("/api/conversations/{$real->id}/choose", ['order_button' => 'packs:12'])->assertStatus(422);
     }
 }

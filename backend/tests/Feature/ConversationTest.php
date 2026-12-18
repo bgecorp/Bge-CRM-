@@ -79,8 +79,8 @@ class ConversationTest extends TestCase
         $this->assertStringContainsString('Fixed rules', $claude->calls[0]['system']);
         $this->assertStringContainsString('# This conversation', $claude->calls[0]['system']);
         $this->assertSame('claude-opus-5-5', $claude->calls[0]['options']['model']);
-        // A test chat can always try orders, even while the owner's switch is off.
-        $this->assertSame(['place_order', 'cancel_order', 'send_order_summary', 'save_details', 'submit_application', 'send_form', 'ask_team'], array_column($claude->calls[0]['tools'], 'name'));
+        // A test chat can always try orders and their tap buttons, even while the owner's switches are off.
+        $this->assertSame(['place_order', 'cancel_order', 'send_order_summary', 'send_order_buttons', 'save_details', 'submit_application', 'send_form', 'ask_team'], array_column($claude->calls[0]['tools'], 'name'));
         $this->assertNull($res->json('bot_error'));
     }
 
