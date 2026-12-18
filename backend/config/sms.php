@@ -23,7 +23,10 @@ return [
     // After this many bot texts to one number in a day the bot stops there and asks for a person.
     // The count starts again at midnight (the timezone below), and the bot then answers again by itself.
     'max_bot_replies_per_day' => 25,
+    // What the button in a chat adds for that day ("Give 25 more texts today").
+    'extra_bot_replies' => 25,
     // Sent once that day, when the customer texts again after the limit. Kept under 160 characters (one text).
+    // Reworded? Keep the start the same as Conversations::SMS_LIMIT_START, which finds it in a chat.
     'limit_reply' => 'Pasensya na po, naabot na ang limit ng text replies namin today. Text po ulit bukas, o i-message kami sa Facebook: Free Sample LongLife Corn Coffee. Salamat po!',
     // The longest text that goes out (four parts of a plain text).
     'max_chars' => 600,

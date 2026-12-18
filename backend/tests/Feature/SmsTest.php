@@ -519,6 +519,77 @@ class SmsTest extends TestCase
         $this->assertCount(2, $claude->calls);
     }
 
+    public function test_staff_can_give_a_chat_more_bot_texts_for_the_day(): void
+    {
+        $token = $this->switchOn();
+        $phone = $this->fakePhone();
+        $claude = $this->fakeClaude();
+        $this->application();
+        $this->incoming($token, self::NENA, 'Hello po', 'evt-0')->assertOk();
+        $chat = MessengerConversation::where('channel', 'sms')->sole();
+        $fill = fn (int $n) => collect(range(1, $n))->each(fn ($i) => $chat->messages()->create(['sender' => 'bot', 'text' => "Reply {$i}"]));
+        $fill(24);
+        Carbon::setTestNow(now()->addMinutes(5));
+        $this->incoming($token, self::NENA, 'Magkano po ang 24 packs?', 'evt-1')->assertOk();
+        $this->assertSame(config('sms.limit_reply'), $phone->sent[1][1]);
+        $this->assertStringStartsWith(Conversations::SMS_LIMIT_START, config('sms.limit_reply'));
+
+        // Not for just anybody.
+        $this->putJson("/api/conversations/{$chat->id}", ['extend_sms_limit' => true])->assertUnauthorized();
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']), 'sanctum');
+        $this->getJson("/api/conversations/{$chat->id}")->assertOk()->assertJsonPath('sms_replies', ['used' => 25, 'limit' => 25, 'more' => 25]);
+        Carbon::setTestNow(now()->addMinute());
+        $this->putJson("/api/conversations/{$chat->id}", ['extend_sms_limit' => true])->assertOk()
+            ->assertJsonPath('sms_replies', ['used' => 25, 'limit' => 50, 'more' => 25])
+            ->assertJsonPath('needs_human', false)
+            ->assertJsonPath('answer_due_at', fn ($due) => $due !== null);
+
+        // The question the limit cut off is answered, and the bot never sees the "limit reached" text.
+        app(Conversations::class)->answerDue();
+        $this->assertCount(3, $phone->sent);
+        $this->assertCount(2, $claude->calls);
+        $last = end($claude->calls[1]['messages']);
+        $this->assertSame('user', $last['role']);
+        $this->assertSame('Magkano po ang 24 packs?', collect($last['content'])->last()['text']);
+        $this->assertStringNotContainsString('naabot na ang limit', json_encode($claude->calls[1]['messages']));
+
+        // The extra texts run out too: the customer is told once more, and the reason names the new limit.
+        $fill(24);
+        Carbon::setTestNow(now()->addMinutes(5));
+        $this->incoming($token, self::NENA, 'Sige po', 'evt-2')->assertOk();
+        $this->incoming($token, self::NENA, 'Hello?', 'evt-3')->assertOk();
+        $this->assertCount(4, $phone->sent);
+        $this->assertSame(config('sms.limit_reply'), $phone->sent[3][1]);
+        $this->assertStringContainsString('50 texts for today', $chat->refresh()->human_reason);
+
+        // The next day the normal limit is back, and the bot answers by itself.
+        Carbon::setTestNow(Carbon::parse('2026-12-19 08:00:00', 'Asia/Manila'));
+        $this->getJson("/api/conversations/{$chat->id}")->assertJsonPath('sms_replies', ['used' => 0, 'limit' => 25, 'more' => 25]);
+        $this->incoming($token, self::NENA, 'Good morning po', 'evt-4')->assertOk();
+        $this->assertCount(5, $phone->sent);
+    }
+
+    public function test_more_texts_leave_a_paused_chat_and_other_team_notes_alone(): void
+    {
+        $token = $this->switchOn();
+        $phone = $this->fakePhone();
+        $this->fakeClaude();
+        $this->incoming($token, '+639190001111', 'Sino po ito?', 'evt-0')->assertOk();
+        $chat = MessengerConversation::where('channel', 'sms')->sole();
+        $this->assertTrue($chat->bot_paused);
+        $this->actingAs(User::factory()->create(['role' => 'super_admin']), 'sanctum');
+
+        $this->putJson("/api/conversations/{$chat->id}", ['extend_sms_limit' => true])->assertOk()
+            ->assertJsonPath('bot_paused', true)->assertJsonPath('needs_human', true)->assertJsonPath('answer_due_at', null);
+        $this->assertSame([], $phone->sent);
+
+        // Messenger chats do not have this limit.
+        $messenger = MessengerConversation::create(['channel' => 'manychat', 'external_id' => '123', 'customer_name' => 'Ana']);
+        $this->putJson("/api/conversations/{$messenger->id}", ['extend_sms_limit' => true])->assertStatus(422);
+        $this->getJson("/api/conversations/{$messenger->id}")->assertJsonPath('sms_replies', null);
+    }
+
     public function test_an_order_summary_by_text_carries_plain_letters_only(): void
     {
         $token = $this->switchOn();

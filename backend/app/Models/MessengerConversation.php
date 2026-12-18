@@ -11,6 +11,7 @@ class MessengerConversation extends Model
         'channel', 'external_id', 'customer_name', 'customer_type', 'chat_url', 'form_token', 'form_sent_at', 'form_submitted_at', 'details', 'needs_human', 'human_reason', 'bot_paused',
         'last_customer_at', 'last_staff_at', 'last_bot_at', 'answer_due_at', 'answering_at', 'bot_error', 'store_application_id',
         'follow_up_due_at', 'follow_ups_sent', 'follow_ups_stopped',
+        'sms_extra_replies', 'sms_extended_at',
     ];
 
     protected $casts = [
@@ -19,6 +20,7 @@ class MessengerConversation extends Model
         'answer_due_at' => 'datetime', 'answering_at' => 'datetime',
         'form_sent_at' => 'datetime', 'form_submitted_at' => 'datetime',
         'follow_up_due_at' => 'datetime', 'follow_ups_sent' => 'integer', 'follow_ups_stopped' => 'boolean',
+        'sms_extra_replies' => 'integer', 'sms_extended_at' => 'datetime',
     ];
 
     protected $hidden = ['external_id', 'answering_at', 'form_token'];

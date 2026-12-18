@@ -38,6 +38,11 @@ class Conversations
     // Where the numbers of the pictures uploaded with the form are kept, inside the chat's saved details.
     public const FORM_PICTURES = ['store_photo' => 'form_store_picture', 'permit' => 'form_permit_picture'];
 
+    /** How the "limit reached" text (config sms.limit_reply) starts: this finds it in a chat. */
+    public const SMS_LIMIT_START = 'Pasensya na po, naabot na ang limit ng text replies';
+
+    private const SMS_LIMIT_REASON = 'The bot used up its ';
+
     /** Who the customer says they are, and how the team reads it. */
     public const CUSTOMER_TYPES = ['sari_sari' => 'Sari-sari store owner', 'grocery' => 'Grocery store owner', 'agent' => 'Distributor agent'];
 
@@ -129,11 +134,55 @@ class Conversations
     /** Messenger counts the last 24 hours. Text messages count from midnight (the owner's rule), so the bot answers again the next day. */
     private function overDailyLimit(MessengerConversation $conversation): bool
     {
-        $sms = $conversation->channel === 'sms';
-        $limit = $sms ? config('sms.max_bot_replies_per_day') : config('messenger_bot.manychat.max_bot_replies_per_day');
+        if ($conversation->channel === 'sms') {
+            $today = $this->smsReplies($conversation);
+
+            return $today['used'] >= $today['limit'];
+        }
 
         return $conversation->channel !== 'test'
-            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>=', $sms ? $this->smsDayStart() : now()->subDay())->count() >= $limit;
+            && $conversation->messages()->where('sender', 'bot')->where('created_at', '>=', now()->subDay())->count() >= config('messenger_bot.manychat.max_bot_replies_per_day');
+    }
+
+    /**
+     * The bot's texts in this chat today, and how many it may send: the normal limit plus what
+     * staff added today. The "limit reached" text itself does not count.
+     *
+     * @return array{used: int, limit: int, more: int}
+     */
+    public function smsReplies(MessengerConversation $conversation): array
+    {
+        $extended = $conversation->sms_extended_at !== null && $conversation->sms_extended_at->gte($this->smsDayStart());
+
+        return [
+            'used' => $conversation->messages()->where('sender', 'bot')->where('created_at', '>=', $this->smsDayStart())
+                ->where(fn ($q) => $q->whereNull('text')->orWhere('text', 'not like', self::SMS_LIMIT_START.'%'))->count(),
+            'limit' => (int) config('sms.max_bot_replies_per_day') + ($extended ? $conversation->sms_extra_replies : 0),
+            'more' => (int) config('sms.extra_bot_replies'),
+        ];
+    }
+
+    /**
+     * Staff let the bot go on in a text chat today. It gets a full new set from here, and answers
+     * what the customer asked after the limit was reached. After midnight the normal limit is back.
+     */
+    public function extendSmsLimit(MessengerConversation $conversation): void
+    {
+        $today = $this->smsReplies($conversation);
+        $conversation->update([
+            'sms_extra_replies' => max($today['used'], $today['limit']) + $today['more'] - (int) config('sms.max_bot_replies_per_day'),
+            'sms_extended_at' => now(),
+        ]);
+        if (str_starts_with((string) $conversation->human_reason, self::SMS_LIMIT_REASON)) {
+            $conversation->update(['needs_human' => false, 'human_reason' => null]);
+        }
+        // The "limit reached" text came after the customer's question, but did not answer it.
+        $answered = (int) $conversation->messages()->where('sender', '!=', 'customer')
+            ->where(fn ($q) => $q->whereNull('text')->orWhere('text', 'not like', self::SMS_LIMIT_START.'%'))->max('id');
+        if (! $conversation->bot_paused && $conversation->answer_due_at === null && $this->botAnswers($conversation)
+            && $conversation->messages()->where('sender', 'customer')->where('id', '>', $answered)->exists()) {
+            $conversation->update(['answer_due_at' => now()]);
+        }
     }
 
     private function smsDayStart(): Carbon
@@ -141,12 +190,13 @@ class Conversations
         return now(config('sms.timezone'))->startOfDay()->timezone(config('app.timezone'));
     }
 
-    /** Tells the customer, once a day, that the bot's texts for today are used up. */
+    /** Tells the customer that the bot's texts for today are used up: once a day, and once more after staff added texts and those ran out too. */
     private function tellSmsLimit(MessengerConversation $conversation): void
     {
-        $text = $this->forChannel($conversation, config('sms.limit_reply'));
-        if (! $conversation->messages()->where('sender', 'bot')->where('text', $text)->where('created_at', '>=', $this->smsDayStart())->exists()) {
-            $this->announce($conversation, $text);
+        $dayStart = $this->smsDayStart();
+        $since = $conversation->sms_extended_at?->gt($dayStart) ? $conversation->sms_extended_at : $dayStart;
+        if (! $conversation->messages()->where('sender', 'bot')->where('text', 'like', self::SMS_LIMIT_START.'%')->where('created_at', '>=', $since)->exists()) {
+            $this->announce($conversation, config('sms.limit_reply'));
         }
     }
 
@@ -214,7 +264,7 @@ class Conversations
             $conversation->refresh()->update([
                 'needs_human' => true,
                 'human_reason' => $sms
-                    ? 'The bot used up its '.config('sms.max_bot_replies_per_day').' texts for today in this chat. It answers again when the customer texts after midnight. Reply here if they need an answer today.'
+                    ? self::SMS_LIMIT_REASON.$this->smsReplies($conversation)['limit'].' texts for today in this chat. It answers again when the customer texts after midnight. To let it go on now, press "Give '.config('sms.extra_bot_replies').' more texts today", or reply here yourself.'
                     : 'The bot has answered this customer very many times today, so it stopped. Please take over this chat.',
             ]);
             if ($sms && $mine) {
@@ -1144,6 +1194,9 @@ class Conversations
             }
             if ($row->sender === 'bot' && (str_starts_with((string) $row->text, ChatOrders::SUMMARY_TITLE) || str_starts_with((string) $row->text, ChatOrders::SMS_SUMMARY_TITLE))) {
                 continue; // The system wrote it, not the bot. The saved lines list the order ("Orders from this chat").
+            }
+            if ($row->sender === 'bot' && $conversation->channel === 'sms' && str_starts_with((string) $row->text, self::SMS_LIMIT_START)) {
+                continue; // The system's "limit reached" text. It answered nothing, and the bot should not repeat it.
             }
             $role = $row->sender === 'customer' ? 'user' : 'assistant';
             if ($out === [] && $role === 'assistant') {

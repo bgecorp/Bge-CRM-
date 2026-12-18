@@ -256,6 +256,11 @@ function Chat({ id, onClose }) {
       <div className="conv-head">
         <Flags c={c} />
         <span className="conv-actions">
+          {sms && c.sms_replies && (
+            <button className={`btn btn-small${c.sms_replies.used >= c.sms_replies.limit ? ' btn-primary' : ''}`} disabled={busy} title="For today only. After midnight the normal limit is back." onClick={() => run(() => api.put(`/conversations/${id}`, { extend_sms_limit: true }))}>
+              Give {c.sms_replies.more} more texts today
+            </button>
+          )}
           {c.needs_human && <button className="btn btn-small" disabled={busy} onClick={() => run(() => api.put(`/conversations/${id}`, { needs_human: false }))}>Mark as handled</button>}
           <button className="btn btn-small" disabled={busy} onClick={() => run(() => api.put(`/conversations/${id}`, { bot_paused: !c.bot_paused }))}>{c.bot_paused ? 'Turn the bot back on' : 'Pause the bot here'}</button>
           {c.chat_url && <a className="btn btn-small" href={c.chat_url} target="_blank" rel="noopener noreferrer">Open in ManyChat</a>}
@@ -281,7 +286,7 @@ function Chat({ id, onClose }) {
       )}
       <div className="conv-note muted small">
         {sms
-          ? <>Text messages (SMS) with the mobile number <strong>{c.mobile || 'not known'}</strong>.</>
+          ? <>Text messages (SMS) with the mobile number <strong>{c.mobile || 'not known'}</strong>.{c.sms_replies && <> Bot texts today: <strong>{c.sms_replies.used} of {c.sms_replies.limit}</strong>.</>}</>
           : <>Kind of customer: {CUSTOMER_TYPE[c.customer_type] ? <strong>{CUSTOMER_TYPE[c.customer_type]}</strong> : 'not known yet (the customer has not tapped one of the three buttons)'}</>}
       </div>
       {c.details && Object.keys(c.details).length > 0 && (

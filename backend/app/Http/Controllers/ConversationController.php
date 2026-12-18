@@ -126,12 +126,17 @@ class ConversationController extends Controller
         $data = $request->validate([
             'bot_paused' => ['sometimes', 'boolean'],
             'needs_human' => ['sometimes', 'boolean', 'declined'],
+            'extend_sms_limit' => ['sometimes', 'accepted'],
         ]);
         if (array_key_exists('bot_paused', $data)) {
             $this->conversations->setPaused($conversation, (bool) $data['bot_paused']);
         }
         if (array_key_exists('needs_human', $data)) {
             $conversation->update(['needs_human' => false, 'human_reason' => null]);
+        }
+        if (array_key_exists('extend_sms_limit', $data)) {
+            abort_unless($conversation->channel === 'sms', 422, 'Only text message chats have this daily limit.');
+            $this->conversations->extendSmsLimit($conversation);
         }
 
         return $this->full($conversation);
@@ -172,6 +177,8 @@ class ConversationController extends Controller
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
             // A text-message chat: the customer's mobile number, the way people write it (0917...).
             'mobile' => $conversation->channel === 'sms' ? SmsTexts::local((string) $conversation->external_id) : null,
+            // The bot's texts in this chat today, and how many it may send.
+            'sms_replies' => $conversation->channel === 'sms' ? $this->conversations->smsReplies($conversation) : null,
             // Opens the customer's form on this same site, so staff can see what the customer sees.
             'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token.($conversation->customer_type ? '?as='.$conversation->customer_type : '') : null,
             // Orders the bot took in this chat, newest first.
