@@ -14,10 +14,13 @@ const CHANNEL = { test: 'Test chat', messenger: 'Messenger', manychat: 'Messenge
 // Who the customer said they are, from the three buttons the bot sends first.
 const CUSTOMER_TYPE = { sari_sari: 'Sari-sari store owner', grocery: 'Grocery store owner', agent: 'Distributor agent' };
 const CHOICES = [['sari_sari', 'Sarisari Store Owner'], ['grocery', 'Grocery Store Owner'], ['agent', 'Distributor Agent']];
-const DETAIL_LABELS = { store_name: 'store name', store_type: 'store type', owner_name: 'full name', phone: 'phone', address: 'address', agent_company: 'company', agent_area: 'area covered' };
 
 function when(value) {
   return value ? new Date(value).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+}
+
+function day(value) {
+  return value ? new Date(value).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 }
 
 /** Every chat the bot handles, and a test chat to try it without Messenger. */
@@ -76,7 +79,7 @@ export default function Conversations() {
                 <tr key={c.id} className="clickable" onClick={() => setOpenId(c.id)}>
                   <td>
                     <strong>{c.details?.store_name || c.customer_name || `Chat #${c.id}`}</strong>
-                    <div className="muted small">{CHANNEL[c.channel] || c.channel}{CUSTOMER_TYPE[c.customer_type] ? ` · ${CUSTOMER_TYPE[c.customer_type]}` : ''} · {when(c.updated_at)}</div>
+                    <div className="muted small"><ChannelBadge channel={c.channel} />{CUSTOMER_TYPE[c.customer_type] ? ` · ${CUSTOMER_TYPE[c.customer_type]}` : ''} · {when(c.updated_at)}</div>
                   </td>
                   <td className="conv-last">
                     {c.last_sender && <span className="muted small">{SENDER[c.last_sender]}: </span>}
@@ -94,6 +97,11 @@ export default function Conversations() {
       {openId && <Chat id={openId} onClose={() => { setOpenId(null); if (search.has('open')) setSearch({}, { replace: true }); reload(); }} />}
     </>
   );
+}
+
+/** Where the customer is chatting: text messages are green, Messenger is blue. */
+function ChannelBadge({ channel }) {
+  return <Badge tone={channel === 'sms' ? 'sms' : channel === 'test' ? 'neutral' : 'messenger'}>{CHANNEL[channel] || channel}</Badge>;
 }
 
 function Flags({ c }) {
@@ -147,6 +155,7 @@ function Chat({ id, onClose }) {
   const [busy, setBusy] = useState(false);
   const [answering, setAnswering] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [showInfo, setShowInfo] = useState(false); // small screens: the customer's information instead of the chat
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0); // server clock minus this device's clock
   const end = useRef(null);
@@ -246,15 +255,18 @@ function Chat({ id, onClose }) {
     }
   }
 
-  if (!c) return <Modal title="Conversation" onClose={onClose} wide><Loading error={error ? new Error(error) : null} loading={!error} /></Modal>;
+  if (!c) return <Modal title="Conversation" onClose={onClose} wide className="modal-chat"><Loading error={error ? new Error(error) : null} loading={!error} /></Modal>;
   const test = c.channel === 'test';
   const sms = c.channel === 'sms';
   const real = c.channel === 'manychat' || sms;
 
   return (
-    <Modal title={c.details?.store_name || c.customer_name || `Chat #${c.id}`} onClose={onClose} wide>
+    <Modal title={c.details?.store_name || c.customer_name || `Chat #${c.id}`} onClose={onClose} wide className="modal-chat">
       <div className="conv-head">
-        <Flags c={c} />
+        <span className="conv-flags">
+          <ChannelBadge channel={c.channel} />
+          <Flags c={c} />
+        </span>
         <span className="conv-actions">
           {sms && c.sms_replies && (
             <button className={`btn btn-small${c.sms_replies.used >= c.sms_replies.limit ? ' btn-primary' : ''}`} disabled={busy} title="For today only. After midnight the normal limit is back." onClick={() => run(() => api.put(`/conversations/${id}`, { extend_sms_limit: true }))}>
@@ -263,124 +275,96 @@ function Chat({ id, onClose }) {
           )}
           {c.needs_human && <button className="btn btn-small" disabled={busy} onClick={() => run(() => api.put(`/conversations/${id}`, { needs_human: false }))}>Mark as handled</button>}
           <button className="btn btn-small" disabled={busy} onClick={() => run(() => api.put(`/conversations/${id}`, { bot_paused: !c.bot_paused }))}>{c.bot_paused ? 'Turn the bot back on' : 'Pause the bot here'}</button>
+          <button className="btn btn-small conv-info-toggle" onClick={() => setShowInfo(!showInfo)}>{showInfo ? 'Back to the chat' : `Info and notes${c.notes?.length ? ` (${c.notes.length})` : ''}`}</button>
           {c.chat_url && <a className="btn btn-small" href={c.chat_url} target="_blank" rel="noopener noreferrer">Open in ManyChat</a>}
           <button className="btn btn-small btn-ghost" onClick={() => setDeleting(true)}>Delete</button>
         </span>
       </div>
 
-      {!c.needs_human && c.bot_error && <div className="conv-alert">Problem on the bot’s last reply: {c.bot_error}</div>}
-      {c.needs_human && <div className="conv-alert">For the team: {c.human_reason || 'no reason given'}{c.bot_error ? ` (${c.bot_error})` : ''}</div>}
-      {c.bot_paused && <div className="conv-alert">The bot is off in this chat. Customer messages here wait for your staff until you turn it back on.</div>}
-      {c.application && (
-        <div className="conv-note">
-          Application sent to the team: <Link to="/applications">{c.application.store_name}</Link> ({c.application.status}).
-          {checking ? ' Claude is checking the photos…' : c.application.checked_at ? ' Photo check done.' : ''}
-        </div>
-      )}
-      {c.orders?.length > 0 && (
-        <div className="conv-note">
-          {c.orders.length === 1 ? 'Order' : 'Orders'} from this chat:{' '}
-          {c.orders.map((o, i) => <span key={o.order_number}>{i > 0 && ', '}{o.order_number} ({o.packs} packs, {money(o.total)}, {WEB_ORDER_STATUS[o.status]?.label.toLowerCase() || o.status})</span>)}.{' '}
-          <Link to="/web-orders">Web Orders</Link>
-        </div>
-      )}
-      <div className="conv-note muted small">
-        {sms
-          ? <>Text messages (SMS) with the mobile number <strong>{c.mobile || 'not known'}</strong>.{c.sms_replies && <> Bot texts today: <strong>{c.sms_replies.used} of {c.sms_replies.limit}</strong>.</>}</>
-          : <>Kind of customer: {CUSTOMER_TYPE[c.customer_type] ? <strong>{CUSTOMER_TYPE[c.customer_type]}</strong> : 'not known yet (the customer has not tapped one of the three buttons)'}</>}
+      {/* Only the messages and the customer's information scroll: the buttons stay above them, the reply box below. */}
+      <div className="conv-info">
+        {!c.needs_human && c.bot_error && <div className="conv-alert">Problem on the bot’s last reply: {c.bot_error}</div>}
+        {c.needs_human && <div className="conv-alert">For the team: {c.human_reason || 'no reason given'}{c.bot_error ? ` (${c.bot_error})` : ''}</div>}
+        {c.bot_paused && <div className="conv-alert">The bot is off in this chat. Customer messages here wait for your staff until you turn it back on.</div>}
       </div>
-      {c.details && Object.keys(c.details).length > 0 && (
-        <div className="conv-note muted small">
-          Saved details: {Object.keys(DETAIL_LABELS).filter((k) => c.details[k]).map((k) => `${DETAIL_LABELS[k]}: ${k === 'store_type' ? (CATEGORY_LABELS[c.details[k]] || c.details[k]) : c.details[k]}`).join(' · ')}
-        </div>
-      )}
-      {(c.form_sent_at || c.form_submitted_at) && (
-        <div className="conv-note muted small">
-          {c.customer_type === 'agent' ? 'Agent form' : 'Application form'}: {c.form_submitted_at ? `filled in by the customer, ${when(c.form_submitted_at)}` : `${c.customer_type ? 'button' : 'three buttons'} sent ${when(c.form_sent_at)}, not filled in yet`}.
-          {c.form_path && <> <a href={c.form_path} target="_blank" rel="noopener noreferrer">Open the customer’s form</a></>}
-        </div>
-      )}
-
-      {c.follow_ups_stopped && <div className="conv-note muted small">Follow-up messages: stopped, because the customer said they are not interested or asked the bot to stop.</div>}
-      {!c.follow_ups_stopped && c.follow_up_due_at && (
-        <div className="conv-note muted small">
-          Follow-up messages: {c.follow_ups_sent} sent since the customer last wrote. The next one goes out {when(c.follow_up_due_at)} if the customer stays quiet.
-        </div>
-      )}
-
-      <div className="transcript conv-transcript">
-        {c.messages.length === 0 && <p className="muted small">Type a message as the customer to begin. Try: “Hello, paano mag-apply sa free trial?”</p>}
-        {c.messages.map((m) => (
-          <div key={m.id} className={`msg conv-${m.sender}`}>
-            <div className="conv-who">{SENDER[m.sender]}{m.follow_up ? ' · follow-up' : ''} · {when(m.created_at)}</div>
-            {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} label={m.image_label} />}
-            {m.image_label && <div className="conv-form-button">Picture sent by the bot: “{m.image_label}”</div>}
-            {m.text}
-            {m.has_form && <div className="conv-form-button">Sent with the button “Sagutan ang Form”</div>}
-            {m.has_choice && (
-              <div className="conv-form-button">
-                Sent with three buttons the customer taps in Messenger:{' '}
-                {CHOICES.map(([type, label]) => (c.channel === 'test'
-                  ? <button key={type} type="button" className="btn btn-small" disabled={busy} onClick={() => choose(type)}>{label}</button>
-                  : <span key={type} className="conv-choice">{label}</span>))}
-              </div>
-            )}
-          </div>
-        ))}
-        {answering && <div className="muted small">The bot is typing…</div>}
-        {!answering && left !== null && left > 0 && <div className="muted small">A staff member is in this chat. The bot will answer in {left}s if they don’t.</div>}
-        <div ref={end} />
-      </div>
-
       {error && <div className="field-error chat-alert">{error}</div>}
 
-      {test ? (
-        <form className="conv-composer" onSubmit={send}>
-          <div className="conv-as">
-            <span className="muted small">Send as</span>
-            <button type="button" className={as === 'customer' ? 'tab active' : 'tab'} onClick={() => setAs('customer')}>Customer</button>
-            <button type="button" className={as === 'staff' ? 'tab active' : 'tab'} onClick={() => { setAs('staff'); setImage(null); }}>Staff member</button>
-            {image && <span className="conv-attached"><img src={image.preview} alt="" /> <button type="button" className="btn btn-ghost btn-small" onClick={() => setImage(null)}>Remove</button></span>}
+      <div className={`conv-main${showInfo ? ' show-info' : ''}`}>
+        <div className="conv-chat">
+          <div className="transcript conv-transcript">
+            {c.messages.length === 0 && <p className="muted small">Type a message as the customer to begin. Try: “Hello, paano mag-apply sa free trial?”</p>}
+            {c.messages.map((m) => (
+              <div key={m.id} className={`msg conv-${m.sender}`}>
+                <div className="conv-who">{SENDER[m.sender]}{m.follow_up ? ' · follow-up' : ''} · {when(m.created_at)}</div>
+                {m.has_image && <ChatImage conversationId={c.id} messageId={m.id} label={m.image_label} />}
+                {m.image_label && <div className="conv-form-button">Picture sent by the bot: “{m.image_label}”</div>}
+                {m.text}
+                {m.has_form && <div className="conv-form-button">Sent with the button “Sagutan ang Form”</div>}
+                {m.has_choice && (
+                  <div className="conv-form-button">
+                    Sent with three buttons the customer taps in Messenger:{' '}
+                    {CHOICES.map(([type, label]) => (c.channel === 'test'
+                      ? <button key={type} type="button" className="btn btn-small" disabled={busy} onClick={() => choose(type)}>{label}</button>
+                      : <span key={type} className="conv-choice">{label}</span>))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {answering && <div className="muted small">The bot is typing…</div>}
+            {!answering && left !== null && left > 0 && <div className="muted small">A staff member is in this chat. The bot will answer in {left}s if they don’t.</div>}
+            <div ref={end} />
           </div>
-          <div className="composer">
-            {as === 'customer' && (
-              <label className="btn conv-attach" title="Attach a picture">
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pick} hidden />
-                <ImagePlus size={18} />
-              </label>
-            )}
-            <textarea
-              rows={2}
-              value={text}
-              placeholder={as === 'staff' ? 'Reply as a staff member (as if from Business Suite)…' : 'Type a customer message, or attach a store photo or permit…'}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }}
-            />
-            <button className="btn btn-primary" disabled={busy || (!text.trim() && !image)}>Send</button>
-          </div>
-        </form>
-      ) : real ? (
-        <form className="conv-composer" onSubmit={send}>
-          <p className="muted small conv-readonly">
-            {sms
-              ? 'Reply here and the customer gets it as a text message from your phone’s SIM. Plain letters only: no emoji, no links. The bot then waits for you before it answers their next text.'
-              : 'Reply here and the customer gets it in Messenger. The bot then waits for you before it answers their next message. Replies typed in Meta Business Suite also reach the customer, but the bot cannot see them, so pause the bot here first.'}
-          </p>
-          <div className="composer">
-            <textarea
-              rows={2}
-              maxLength={sms ? 600 : 2000}
-              value={text}
-              placeholder="Reply to the customer as a staff member…"
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }}
-            />
-            <button className="btn btn-primary" disabled={busy || !text.trim()}>Send</button>
-          </div>
-        </form>
-      ) : (
-        <p className="muted small conv-readonly">This chat came from an older connection. It can be read here, but not replied to.</p>
-      )}
+
+          {test ? (
+            <form className="conv-composer" onSubmit={send}>
+              <div className="conv-as">
+                <span className="muted small">Send as</span>
+                <button type="button" className={as === 'customer' ? 'tab active' : 'tab'} onClick={() => setAs('customer')}>Customer</button>
+                <button type="button" className={as === 'staff' ? 'tab active' : 'tab'} onClick={() => { setAs('staff'); setImage(null); }}>Staff member</button>
+                {image && <span className="conv-attached"><img src={image.preview} alt="" /> <button type="button" className="btn btn-ghost btn-small" onClick={() => setImage(null)}>Remove</button></span>}
+              </div>
+              <div className="composer">
+                {as === 'customer' && (
+                  <label className="btn conv-attach" title="Attach a picture">
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pick} hidden />
+                    <ImagePlus size={18} />
+                  </label>
+                )}
+                <textarea
+                  rows={2}
+                  value={text}
+                  placeholder={as === 'staff' ? 'Reply as a staff member (as if from Business Suite)…' : 'Type a customer message, or attach a store photo or permit…'}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }}
+                />
+                <button className="btn btn-primary" disabled={busy || (!text.trim() && !image)}>Send</button>
+              </div>
+            </form>
+          ) : real ? (
+            <form className="conv-composer" onSubmit={send}>
+              <p className="muted small conv-readonly">
+                {sms
+                  ? 'Reply here and the customer gets it as a text message from your phone’s SIM. Plain letters only: no emoji, no links. The bot then waits for you before it answers their next text.'
+                  : 'Reply here and the customer gets it in Messenger. The bot then waits for you before it answers their next message. Replies typed in Meta Business Suite also reach the customer, but the bot cannot see them, so pause the bot here first.'}
+              </p>
+              <div className="composer">
+                <textarea
+                  rows={2}
+                  maxLength={sms ? 600 : 2000}
+                  value={text}
+                  placeholder="Reply to the customer as a staff member…"
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }}
+                />
+                <button className="btn btn-primary" disabled={busy || !text.trim()}>Send</button>
+              </div>
+            </form>
+          ) : (
+            <p className="muted small conv-readonly">This chat came from an older connection. It can be read here, but not replied to.</p>
+          )}
+        </div>
+        <CustomerPanel c={c} checking={checking} busy={busy} run={run} />
+      </div>
 
       {deleting && (
         <ConfirmDelete
@@ -392,6 +376,116 @@ function Chat({ id, onClose }) {
       )}
     </Modal>
   );
+}
+
+/** The right side of a chat: who the customer is, what they sent and ordered, and the team's own notes. */
+function CustomerPanel({ c, checking, busy, run }) {
+  const [note, setNote] = useState('');
+  const [removing, setRemoving] = useState(null);
+  const sms = c.channel === 'sms';
+  const d = c.details || {};
+  const phone = c.mobile || d.phone;
+
+  async function add(e) {
+    e.preventDefault();
+    if (busy || !note.trim()) return;
+    if (await run(() => api.post(`/conversations/${c.id}/notes`, { text: note.trim() }))) setNote('');
+  }
+
+  return (
+    <aside className="conv-side">
+      <section>
+        <h3>Customer</h3>
+        <dl>
+          <Row label="Store">{d.store_name}</Row>
+          <Row label="Store type">{d.store_type && (CATEGORY_LABELS[d.store_type] || d.store_type)}</Row>
+          <Row label="Full name">{d.owner_name || (d.store_name ? null : c.customer_name)}</Row>
+          <Row label="Phone">{phone && <a href={`tel:${phone}`}>{phone}</a>}</Row>
+          <Row label="Address">{d.address}</Row>
+          <Row label="Company">{d.agent_company}</Row>
+          <Row label="Area covered">{d.agent_area}</Row>
+          <Row label="Kind">{CUSTOMER_TYPE[c.customer_type] || (sms ? null : 'Not known yet')}</Row>
+          <Row label="Chat">{CHANNEL[c.channel] || c.channel}, since {day(c.created_at)}</Row>
+        </dl>
+      </section>
+
+      <section>
+        <h3>Notes</h3>
+        <form onSubmit={add}>
+          <textarea rows={2} maxLength={2000} value={note} placeholder="Write a note about this customer…" aria-label="New note" onChange={(e) => setNote(e.target.value)} />
+          <div className="conv-note-add">
+            <span className="muted small">Only your team sees this.</span>
+            <button className="btn btn-small btn-primary" disabled={busy || !note.trim()}>Save Note</button>
+          </div>
+        </form>
+        {c.notes?.map((n) => (
+          <div key={n.id} className="conv-side-note">
+            <div className="conv-side-note-text">{n.text}</div>
+            <div className="conv-side-note-foot muted small">
+              <span>{n.by || 'Deleted account'} · {when(n.created_at)}</span>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => setRemoving(n)}>Delete</button>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      {(c.application || c.form_sent_at || c.form_submitted_at) && (
+        <section>
+          <h3>Application</h3>
+          <dl>
+            <Row label="Status">{c.application && <><Link to="/applications">{c.application.status[0].toUpperCase() + c.application.status.slice(1)}</Link>{c.application.reviewed_at && `, ${day(c.application.reviewed_at)}`}</>}</Row>
+            <Row label="Sent">{c.application && day(c.application.created_at)}</Row>
+            <Row label="Photo check">{checking ? 'Claude is checking the photos…' : c.application?.checked_at ? 'Done' : null}</Row>
+            <Row label="Form">
+              {(c.form_sent_at || c.form_submitted_at) && <>
+                {c.form_submitted_at ? `Filled in ${when(c.form_submitted_at)}` : `${c.customer_type ? 'Button' : 'Three buttons'} sent ${when(c.form_sent_at)}, not filled in yet`}
+                {c.form_path && <><br /><a href={c.form_path} target="_blank" rel="noopener noreferrer">Open the customer’s form</a></>}
+              </>}
+            </Row>
+          </dl>
+        </section>
+      )}
+
+      {c.orders?.length > 0 && (
+        <section>
+          <h3>Orders from this chat</h3>
+          {c.orders.map((o) => (
+            <div key={o.order_number} className="conv-side-item">
+              <Link to="/web-orders">{o.order_number}</Link>
+              <div className="muted small">{o.packs} packs · {money(o.total)} · {WEB_ORDER_STATUS[o.status]?.label || o.status}</div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {(c.sms_replies || c.follow_ups_stopped || c.follow_up_due_at) && (
+        <section>
+          <h3>Bot</h3>
+          <dl>
+            <Row label="Texts today">{c.sms_replies && `${c.sms_replies.used} of ${c.sms_replies.limit}`}</Row>
+            <Row label="Follow-ups">
+              {c.follow_ups_stopped ? 'Stopped: the customer is not interested or asked to stop'
+                : c.follow_up_due_at ? `${c.follow_ups_sent} sent. Next one ${when(c.follow_up_due_at)} if the customer stays quiet` : null}
+            </Row>
+          </dl>
+        </section>
+      )}
+
+      {removing && (
+        <ConfirmDelete
+          title="Delete this note?"
+          message="The note is removed for good."
+          onClose={() => setRemoving(null)}
+          onConfirm={async () => { await run(() => api.del(`/conversations/${c.id}/notes/${removing.id}`)); setRemoving(null); }}
+        />
+      )}
+    </aside>
+  );
+}
+
+/** One line of the customer's information. Nothing to show, no line. */
+function Row({ label, children }) {
+  return children ? <><dt>{label}</dt><dd>{children}</dd></> : null;
 }
 
 function ChatImage({ conversationId, messageId, label }) {

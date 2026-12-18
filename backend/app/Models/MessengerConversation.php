@@ -30,6 +30,12 @@ class MessengerConversation extends Model
         return $this->hasMany(MessengerMessage::class)->orderBy('id');
     }
 
+    /** The team's notes, newest first. */
+    public function notes()
+    {
+        return $this->hasMany(ConversationNote::class)->orderByDesc('id');
+    }
+
     public function application()
     {
         return $this->belongsTo(StoreApplication::class, 'store_application_id');

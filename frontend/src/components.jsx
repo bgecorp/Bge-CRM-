@@ -77,7 +77,7 @@ export function Empty({ children }) {
   return <div className="empty">{children}</div>;
 }
 
-export function Modal({ title, onClose, children, wide }) {
+export function Modal({ title, onClose, children, wide, className = '' }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -86,7 +86,7 @@ export function Modal({ title, onClose, children, wide }) {
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
-      <div className={`modal ${wide ? 'modal-wide' : ''}`} onMouseDown={(e) => e.stopPropagation()}>
+      <div className={`modal ${wide ? 'modal-wide' : ''} ${className}`} onMouseDown={(e) => e.stopPropagation()}>
         <header className="panel-head">
           <h2>{title}</h2>
           <button className="btn btn-ghost" onClick={onClose} aria-label="Close">✕</button>

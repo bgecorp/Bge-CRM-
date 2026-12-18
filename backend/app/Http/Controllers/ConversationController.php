@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ConversationNote;
 use App\Models\MessengerConversation;
 use App\Models\MessengerMessage;
 use App\Models\WebOrder;
@@ -142,6 +143,23 @@ class ConversationController extends Controller
         return $this->full($conversation);
     }
 
+    /** A note for the team only: it is not sent, and the bot does not read it. */
+    public function addNote(Request $request, MessengerConversation $conversation)
+    {
+        $data = $request->validate(['text' => ['required', 'string', 'max:2000']]);
+        $conversation->notes()->create(['user_id' => $request->user()->id, 'text' => $data['text']]);
+
+        return response()->json($this->full($conversation), 201);
+    }
+
+    public function deleteNote(MessengerConversation $conversation, ConversationNote $note)
+    {
+        abort_unless($note->messenger_conversation_id === $conversation->id, 404);
+        $note->delete();
+
+        return $this->full($conversation);
+    }
+
     public function destroy(MessengerConversation $conversation)
     {
         $this->conversations->delete($conversation);
@@ -171,7 +189,7 @@ class ConversationController extends Controller
 
     private function full(MessengerConversation $conversation): array
     {
-        $conversation = $conversation->fresh()->load(['messages', 'application:id,status,store_name,checked_at,check_error']);
+        $conversation = $conversation->fresh()->load(['messages', 'application:id,status,store_name,checked_at,check_error,created_at,reviewed_at', 'notes.user:id,name']);
 
         return array_merge($conversation->toArray(), [
             'staff_wait_seconds' => (int) $this->settings->get('messenger_staff_wait_seconds'),
@@ -179,6 +197,7 @@ class ConversationController extends Controller
             'mobile' => $conversation->channel === 'sms' ? SmsTexts::local((string) $conversation->external_id) : null,
             // The bot's texts in this chat today, and how many it may send.
             'sms_replies' => $conversation->channel === 'sms' ? $this->conversations->smsReplies($conversation) : null,
+            'notes' => $conversation->notes->map(fn (ConversationNote $n) => ['id' => $n->id, 'text' => $n->text, 'by' => $n->user?->name, 'created_at' => $n->created_at]),
             // Opens the customer's form on this same site, so staff can see what the customer sees.
             'form_path' => $conversation->form_token ? '/apply/'.$conversation->form_token.($conversation->customer_type ? '?as='.$conversation->customer_type : '') : null,
             // Orders the bot took in this chat, newest first.

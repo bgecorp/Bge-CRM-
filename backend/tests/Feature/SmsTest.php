@@ -590,6 +590,39 @@ class SmsTest extends TestCase
         $this->getJson("/api/conversations/{$messenger->id}")->assertJsonPath('sms_replies', null);
     }
 
+    public function test_the_team_keeps_notes_on_a_chat_that_the_bot_and_the_customer_never_see(): void
+    {
+        $token = $this->switchOn();
+        $phone = $this->fakePhone();
+        $claude = $this->fakeClaude();
+        $this->application();
+        $this->incoming($token, self::NENA, 'Hello po', 'evt-0')->assertOk();
+        $chat = MessengerConversation::where('channel', 'sms')->sole();
+        $url = "/api/conversations/{$chat->id}/notes";
+        $this->postJson($url, ['text' => 'x'])->assertUnauthorized();
+        $this->actingAs(User::factory()->create(['role' => 'representative']), 'sanctum');
+        $this->postJson($url, ['text' => 'x'])->assertForbidden();
+
+        $this->actingAs(User::factory()->create(['role' => 'super_admin', 'name' => 'Boss']), 'sanctum');
+        $this->postJson($url, ['text' => '   '])->assertUnprocessable();
+        $this->postJson($url, ['text' => 'Gusto ng delivery tuwing Sabado'])->assertCreated();
+        $notes = $this->postJson($url, ['text' => 'Suki ni Aling Rosa'])->assertCreated()
+            ->assertJsonPath('notes.0.text', 'Suki ni Aling Rosa')->assertJsonPath('notes.0.by', 'Boss')->assertJsonCount(2, 'notes')->json('notes');
+
+        // Nothing was texted, and the bot's next answer knows nothing about them.
+        $this->assertCount(1, $phone->sent);
+        $this->incoming($token, self::NENA, 'Magkano po?', 'evt-1')->assertOk();
+        $this->assertStringNotContainsString('Aling Rosa', json_encode($claude->calls, JSON_UNESCAPED_UNICODE));
+        $this->assertStringNotContainsString('Sabado', json_encode($claude->calls, JSON_UNESCAPED_UNICODE));
+
+        // A note is deleted through its own chat only, and goes when the chat goes.
+        $other = MessengerConversation::create(['channel' => 'test', 'customer_name' => 'Ana']);
+        $this->deleteJson("/api/conversations/{$other->id}/notes/{$notes[0]['id']}")->assertNotFound();
+        $this->deleteJson("{$url}/{$notes[0]['id']}")->assertOk()->assertJsonCount(1, 'notes');
+        $this->deleteJson("/api/conversations/{$chat->id}")->assertNoContent();
+        $this->assertDatabaseCount('conversation_notes', 0);
+    }
+
     public function test_an_order_summary_by_text_carries_plain_letters_only(): void
     {
         $token = $this->switchOn();

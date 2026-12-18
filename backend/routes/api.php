@@ -131,6 +131,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/conversations/{conversation}/customer-message', [ConversationController::class, 'customerMessage'])->middleware('throttle:30,1');
         Route::post('/conversations/{conversation}/staff-message', [ConversationController::class, 'staffMessage'])->middleware('throttle:30,1');
         Route::post('/conversations/{conversation}/answer', [ConversationController::class, 'answer'])->middleware('throttle:60,1');
+        Route::post('/conversations/{conversation}/notes', [ConversationController::class, 'addNote'])->middleware('throttle:30,1');
+        Route::delete('/conversations/{conversation}/notes/{note}', [ConversationController::class, 'deleteNote']);
         Route::get('/conversations/{conversation}/messages/{message}/image', [ConversationController::class, 'image']);
 
         Route::post('/messenger-bot/photo-check', [MessengerBotController::class, 'photoCheck'])->middleware('throttle:10,1');
